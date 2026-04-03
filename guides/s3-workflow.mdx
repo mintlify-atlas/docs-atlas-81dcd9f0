@@ -1,0 +1,112 @@
+---
+title: 'S3 workflow'
+description: 'Reconcile a Terraform state file stored in S3, with automatic download, reconciliation, and optional upload of the corrected state.'
+---
+
+When your Terraform state file lives in S3, use the `-s3-state` flag instead of `-state`. The tool downloads the state file to a temp directory, reconciles it against AWS, and — if you pass `--should-execute` — uploads the corrected state back to S3 automatically.
+
+## Required AWS permissions
+
+Your AWS credentials need the following permissions:
+
+| Permission | Purpose |
+|---|---|
+| `s3:GetObject` | Download the state file |
+| `s3:PutObject` | Upload the corrected state file |
+| `s3:GetBucketVersioning` | Read versioning configuration (optional but recommended) |
+| Permissions for each resource type being verified | e.g., `ec2:DescribeInstances`, `s3:HeadBucket` |
+
+<Tip>
+Enable S3 versioning on your state bucket. The tool uploads by replacing the object in-place; versioning gives you an automatic history of every state change and a recovery point if something goes wrong.
+</Tip>
+
+## Full S3 workflow
+
+<Steps>
+  <Step title="Provide S3 state path and region">
+    Pass the full S3 URI to `-s3-state` and your AWS region to `-region`:
+
+    ```bash
+    reconcile-tfstate \
+      -s3-state s3://acme-terraform-tfstate/state/terraform.tfstate \
+      -region us-east-1
+    ```
+
+    The tool downloads the state file to a temp path under `/tmp` (e.g., `/tmp/tfstate-download-309601416.tfstate`) and removes it when the process exits.
+  </Step>
+
+  <Step title="Review the reconciliation output">
+    The tool prints categorized results for every resource. Look for:
+
+    - `DANGEROUS` — resource is in state but not found in AWS; suggests `terraform state rm`
+    - `POTENTIAL_IMPORT` — resource exists in AWS with a different ID; suggests `terraform import`
+    - `WARNING` — resource type is not yet supported; requires manual verification
+    - `OK` — resource matches between state and AWS
+
+    At the end of the output you will see an S3 upload instruction block showing the exact `aws s3 cp` command to run if you want to upload manually.
+  </Step>
+
+  <Step title="Upload the corrected state">
+    Choose one of the two upload methods below.
+  </Step>
+</Steps>
+
+## Uploading the corrected state
+
+### Option 1: Manual upload
+
+After running `terraform import` and `terraform state rm` commands yourself, the local temp file at `/tmp/tfstate-download-309601416.tfstate` contains the updated state. Upload it with:
+
+```bash
+aws s3 cp /tmp/tfstate-download-309601416.tfstate \
+    s3://acme-terraform-tfstate/state/terraform.tfstate \
+    --metadata-directive REPLACE \
+    --acl bucket-owner-full-control
+```
+
+<Note>
+`--metadata-directive REPLACE` ensures existing object metadata is replaced rather than preserved from the original object. `--acl bucket-owner-full-control` maintains proper ownership. Adjust the ACL to match your bucket policy if needed.
+</Note>
+
+### Option 2: Automatic upload with `--should-execute`
+
+Pass `--should-execute` and the tool runs all suggested commands and then uploads the modified state back to S3 automatically:
+
+```bash
+reconcile-tfstate \
+  -s3-state s3://acme-terraform-tfstate/state/terraform.tfstate \
+  -region us-east-1 \
+  --should-execute
+```
+
+The upload uses the AWS SDK's multipart uploader and respects your bucket's default settings — no explicit ACL or metadata directive is set in the automatic upload path. If your bucket requires a specific ACL, use the manual upload command shown above instead.
+
+## Backup behavior
+
+Before any changes are made, the tool creates backups of the original and modified state files. If you use S3 state and the application crashes, the panic handler attempts to upload whatever state and reports it has to S3 so you are not left without a recovery point.
+
+<Warning>
+Even with the panic handler, a crash during state modification could leave the state in a partial state. Always ensure your S3 bucket has versioning enabled so you can roll back to the previous version if needed.
+</Warning>
+
+## Multi-region state
+
+If your state file contains resources spread across multiple AWS regions, run the tool once per region, passing the appropriate `-region` flag each time. Each run only verifies resources against the specified region.
+
+```bash
+# Verify us-east-1 resources
+reconcile-tfstate \
+  -s3-state s3://acme-terraform-tfstate/state/terraform.tfstate \
+  -region us-east-1
+
+# Verify eu-west-1 resources
+reconcile-tfstate \
+  -s3-state s3://acme-terraform-tfstate/state/terraform.tfstate \
+  -region eu-west-1
+```
+
+Resources in the wrong region will appear as `REGION_MISMATCH` results. This is expected — they will reconcile correctly when you run the tool with the matching `-region` value.
+
+<Info>
+The tool downloads a fresh copy of the state file for each run. If you use `--should-execute` in both runs, the second run will operate on the state as modified by the first run (since the first run uploads the updated state back to S3).
+</Info>

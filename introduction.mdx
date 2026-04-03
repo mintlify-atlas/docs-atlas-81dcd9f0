@@ -1,0 +1,63 @@
+---
+title: 'Introduction'
+description: 'reconcile-tfstate detects drift between your Terraform state file and actual AWS infrastructure, then suggests the commands needed to bring them back in sync.'
+---
+
+## What problem it solves
+
+Terraform state drift happens when AWS resources change outside of Terraform—through manual console edits, other automation tools, or resource re-creation—leaving your `.tfstate` file out of sync with reality. Running `terraform plan` or `terraform apply` against a drifted state can produce unexpected changes or destroy resources that are still in use.
+
+`reconcile-tfstate` bridges that gap. It reads your state file, queries AWS for each resource's current status, and categorizes every resource into a clear result group. Where action is needed, it prints the exact `terraform import` or `terraform state rm` commands to run.
+
+## How it works
+
+```mermaid
+flowchart LR
+    A[Read state file] --> B[Query AWS APIs]
+    B --> C[Categorize results]
+    C --> D[Print report]
+    D --> E{--should-execute?}
+    E -->|yes| F[Run terraform commands]
+    E -->|no| G[Print commands for review]
+```
+
+1. **Read** — loads your Terraform state from a local file or an S3 URI.
+2. **Query** — calls AWS APIs concurrently for each managed resource.
+3. **Categorize** — assigns each resource one of seven result categories.
+4. **Report** — prints a structured reconciliation report to stdout.
+5. **Remediate** — optionally runs the suggested `terraform import` / `terraform state rm` commands automatically.
+
+## Prerequisites
+
+- **Go 1.24+** — required to install via `go install`.
+- **AWS credentials configured** — `reconcile-tfstate` uses the standard AWS credential chain (environment variables, `~/.aws/credentials`, IAM instance profiles, etc.).
+- **Terraform** — only required if you use `-should-execute` to auto-run the suggested commands.
+
+## Result categories
+
+Every resource in your state file is assigned exactly one result category after AWS verification:
+
+| Category | Meaning |
+|---|---|
+| `INFO` | Data source or local resource — no AWS verification needed. |
+| `OK` | Resource exists in both state and AWS with matching IDs. |
+| `WARNING` | Unsupported resource type — manual verification needed. |
+| `ERROR` | Verification failed due to an API error or bad attributes. |
+| `POTENTIAL_IMPORT` | Resource found in AWS but with a different ID than in state. |
+| `DANGEROUS` | Resource is in state but **not found** in AWS. |
+| `REGION_MISMATCH` | Resource ARN points to a different region than the `-region` flag. |
+
+<Note>
+`DANGEROUS` resources deserve immediate attention. If Terraform tries to manage a resource that no longer exists in AWS, it may error or attempt to recreate it unexpectedly.
+</Note>
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Quickstart" icon="rocket" href="/quickstart">
+    Run your first reconciliation in under five minutes.
+  </Card>
+  <Card title="Installation" icon="download" href="/installation">
+    Install via `go install` or build from source for your platform.
+  </Card>
+</CardGroup>

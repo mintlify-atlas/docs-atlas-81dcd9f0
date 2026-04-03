@@ -1,0 +1,99 @@
+---
+title: 'S3 state'
+description: 'Use a Terraform state file stored in S3 with reconcile-tfstate.'
+---
+
+When your Terraform state is stored in an S3 bucket, pass the `-s3-state` flag instead of `-state`. The tool downloads the state file, reconciles it locally, and — if you use `-should-execute` — uploads the modified state back to the same S3 location.
+
+## URI format
+
+```
+s3://bucket-name/path/to/terraform.tfstate
+```
+
+- **bucket-name** — the S3 bucket containing your state file.
+- **path/to/terraform.tfstate** — the object key within the bucket.
+
+The tool parses the URI by stripping the `s3://` prefix and splitting on the first `/`:
+
+```
+s3://acme-terraform-tfstate/state/terraform.tfstate
+       └─ bucket ──────────┘└─ key ────────────────┘
+```
+
+## Example command
+
+```bash
+reconcile-tfstate \
+  -s3-state s3://acme-terraform-tfstate/state/terraform.tfstate \
+  -region us-west-2
+```
+
+Add `-should-execute` to apply the reconciled state changes and upload the modified file back to S3:
+
+```bash
+reconcile-tfstate \
+  -s3-state s3://acme-terraform-tfstate/state/terraform.tfstate \
+  -region us-west-2 \
+  -should-execute
+```
+
+## How it works
+
+<Steps>
+  <Step title="Download">
+    The tool reads the S3 URI and calls `s3:GetObject` to download the state file to a temporary local file.
+  </Step>
+  <Step title="Reconcile">
+    Reconciliation runs against the local copy. The tool checks each resource in the state file against the live AWS account using the region specified by `-region`.
+  </Step>
+  <Step title="Upload (if --should-execute)">
+    After executing `terraform import` and `terraform state rm` commands, the modified state file is uploaded back to the original S3 location using `manager.NewUploader`. The uploader uses multipart upload automatically for large files and respects the bucket's default ACLs and versioning settings.
+  </Step>
+  <Step title="Cleanup">
+    The temporary local file is deleted after execution completes.
+  </Step>
+</Steps>
+
+## Required S3 permissions
+
+| Operation | IAM action | When required |
+|-----------|-----------|---------------|
+| Download state file | `s3:GetObject` | Always (when using `-s3-state`) |
+| Upload modified state | `s3:PutObject` | Only when `-should-execute` is set |
+
+See the [AWS credentials](/configuration/aws-credentials) page for the full IAM policy reference.
+
+## Region alignment
+
+The `-region` flag controls the region for **all** AWS API calls, including the S3 download and upload. Set `-region` to match the region where your infrastructure resources live.
+
+<Warning>
+  If your S3 bucket is in a different region than your infrastructure, the tool will still work as long as your IAM credentials allow cross-region S3 access. However, it is best practice to keep your state bucket in the same region as your infrastructure to avoid cross-region data transfer costs and latency.
+</Warning>
+
+## Backup behavior
+
+When you use `-s3-state` with `-should-execute`, the tool writes a local backup before modifying the state. Backups are stored in the directory specified by `-backups-dir` (default: `./backups`) using this path format:
+
+```
+<backups-dir>/YYYY/MM/<timestamp>/<prefix>.<basename><extension>
+```
+
+Example:
+
+```
+./backups/2026/04/02-15-04-05/original.terraform.tfstate
+```
+
+<Tip>
+  Use `-backups-dir` to point to a persistent directory outside your working directory, especially in CI environments where the workspace may be ephemeral.
+</Tip>
+
+## S3 versioning
+
+If your bucket has versioning enabled, each upload from `-should-execute` creates a new object version. This gives you a built-in history of state changes in S3 in addition to the local backups written to `-backups-dir`.
+
+<Note>
+  `reconcile-tfstate` does not manage S3 versioning settings. Enable or configure versioning directly on the bucket using the AWS Console, CLI, or your infrastructure-as-code tool.
+</Note>

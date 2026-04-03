@@ -1,0 +1,165 @@
+---
+title: 'CLI flags'
+description: 'Complete reference for all reconcile-tfstate command-line flags.'
+---
+
+## Usage example
+
+```bash
+reconcile-tfstate \
+  -state ./terraform.tfstate \
+  -region us-east-1 \
+  -concurrency 20 \
+  -should-execute \
+  -backups-dir ./backups \
+  -json
+```
+
+Use `-s3-state` instead of `-state` when your state file lives in S3:
+
+```bash
+reconcile-tfstate \
+  -s3-state s3://acme-terraform-tfstate/state/terraform.tfstate \
+  -region us-west-2 \
+  -should-execute
+```
+
+---
+
+## State source
+
+You must provide exactly one of `-state` or `-s3-state`. Both flags cannot be omitted at the same time.
+
+<ParamField path="-state" type="string" default="terraform.tfstate">
+  Path to a local Terraform state file.
+
+  Use this flag when your state file is stored on disk. The path can be absolute or relative to the directory where you run the command.
+
+  ```bash
+  reconcile-tfstate -state ./envs/prod/terraform.tfstate -region us-west-2
+  ```
+</ParamField>
+
+<ParamField path="-s3-state" type="string">
+  S3 URI of the Terraform state file (e.g., `s3://bucket-name/path/to/terraform.tfstate`).
+
+  When provided, the tool downloads the state file to a temporary local file before reconciling. If `-should-execute` is also set, the modified state is uploaded back to the same S3 location after reconciliation.
+
+  See [S3 state](/configuration/s3-state) for full details on permissions and behavior.
+
+  ```bash
+  reconcile-tfstate -s3-state s3://acme-tfstate/prod/terraform.tfstate -region us-west-2
+  ```
+</ParamField>
+
+---
+
+## AWS settings
+
+<ParamField path="-region" type="string" default="us-west-2" required>
+  The AWS region to use for all API calls, including resource checks and S3 operations.
+
+  This value is passed directly to the AWS SDK via `config.WithRegion`. It must match the region where the resources in your state file live. If your S3 bucket and your infrastructure are in different regions, use the region of your infrastructure resources and ensure your S3 bucket allows cross-region access, or use a bucket in the same region.
+
+  ```bash
+  reconcile-tfstate -state terraform.tfstate -region eu-central-1
+  ```
+</ParamField>
+
+<ParamField path="-concurrency" type="integer" default="10">
+  Number of concurrent AWS API calls made during reconciliation.
+
+  Increasing this value speeds up reconciliation against large state files. Decreasing it reduces the risk of hitting AWS API rate limits. Must be a positive integer.
+
+  ```bash
+  # Faster reconciliation for large state files
+  reconcile-tfstate -state terraform.tfstate -region us-east-1 -concurrency 50
+
+  # Conservative setting to avoid throttling
+  reconcile-tfstate -state terraform.tfstate -region us-east-1 -concurrency 5
+  ```
+</ParamField>
+
+---
+
+## Execution
+
+<ParamField path="-should-execute" type="boolean" default="false">
+  Automatically execute the suggested `terraform import` and `terraform state rm` commands.
+
+  By default, `reconcile-tfstate` runs in dry-run mode and only prints the commands it would run. Set this flag to actually apply the changes.
+
+  <Warning>
+    When `-should-execute` is set, the tool modifies your Terraform state. Always review the dry-run output first and ensure you have backups before running with this flag.
+  </Warning>
+
+  ```bash
+  # Dry run first
+  reconcile-tfstate -state terraform.tfstate -region us-west-2
+
+  # Execute after reviewing output
+  reconcile-tfstate -state terraform.tfstate -region us-west-2 -should-execute
+  ```
+</ParamField>
+
+<ParamField path="-tf-dir" type="string" default=".">
+  The directory where `terraform` commands are executed.
+
+  Use this flag when your Terraform configuration is not in the current working directory. `reconcile-tfstate` will run `terraform import` and `terraform state rm` commands from this directory.
+
+  ```bash
+  reconcile-tfstate \
+    -state /shared/state/terraform.tfstate \
+    -region us-west-2 \
+    -tf-dir ./infra/environments/prod \
+    -should-execute
+  ```
+</ParamField>
+
+---
+
+## Output
+
+<ParamField path="-json" type="boolean" default="false">
+  Render results as JSON to stdout instead of the default human-readable format.
+
+  Use this flag when integrating `reconcile-tfstate` into scripts, CI pipelines, or other tooling that parses structured output.
+
+  ```bash
+  reconcile-tfstate -state terraform.tfstate -region us-west-2 -json | jq '.results.DANGEROUS'
+  ```
+</ParamField>
+
+<ParamField path="-backups-dir" type="string" default="./backups">
+  Directory where local backups and reports are stored.
+
+  Before modifying state, the tool writes a backup to this directory using the following path format:
+
+  ```
+  <backups-dir>/YYYY/MM/<timestamp>/<prefix>.<basename><extension>
+  ```
+
+  Example: `./backups/2026/04/02-15-04-05/original.dev.tfstate`
+
+  The directory is created automatically if it does not exist.
+
+  ```bash
+  reconcile-tfstate \
+    -state terraform.tfstate \
+    -region us-west-2 \
+    -backups-dir /var/backups/terraform \
+    -should-execute
+  ```
+</ParamField>
+
+---
+
+## Other
+
+<ParamField path="-v" type="boolean" default="false">
+  Print the current version of `reconcile-tfstate` and exit.
+
+  ```bash
+  reconcile-tfstate -v
+  ```
+</ParamField>

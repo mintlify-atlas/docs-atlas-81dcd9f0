@@ -1,0 +1,144 @@
+---
+title: 'Extending resources'
+description: 'Add support for additional AWS resource types by contributing a verify function and a switch case to the reconcile-tfstate codebase.'
+---
+
+`reconcile-tfstate` currently supports a subset of AWS resource types. If your state file contains a resource type that is not yet supported, you will see a `WARNING` result:
+
+```
+Resource type 'aws_sns_topic' not supported by this checker. Manual verification needed.
+```
+
+You can add support for new resource types by forking the repository and following the pattern below.
+
+## How resource verification works
+
+Every resource in the state file passes through `processResourceInstance` in `process.go`. The function reads the resource type and dispatches to a type-specific verify function:
+
+```go
+switch resource.Type {
+case "aws_s3_bucket":
+    if bucketName, ok := attributes["bucket"].(string); ok && bucketName != "" {
+        liveID, exists, err = clients.verifyS3Bucket(ctx, bucketName)
+    }
+// ...
+default:
+    status.Category = "WARNING"
+    status.Message = fmt.Sprintf("Resource type '%s' not supported ...", resource.Type)
+    return status
+}
+```
+
+After the switch, shared result-handling logic categorizes the resource as `OK`, `DANGEROUS`, `POTENTIAL_IMPORT`, or `ERROR` based on what the verify function returns.
+
+## Step-by-step: adding `aws_sns_topic`
+
+<Steps>
+  <Step title="Fork the repository">
+    Fork the repository on GitHub and clone your fork locally. Create a feature branch:
+
+    ```bash
+    git checkout -b support-aws-sns-topic
+    ```
+  </Step>
+
+  <Step title="Add the AWS SNS client to AWSClient">
+    Open `types.go` and add an SNS client field to the `AWSClient` struct:
+
+    ```go
+    type AWSClient struct {
+        // ... existing fields ...
+        SNSClient *sns.Client
+    }
+    ```
+
+    Then open `aws.go` and initialize the client alongside the others:
+
+    ```go
+    func NewAWSClient(cfg aws.Config) *AWSClient {
+        return &AWSClient{
+            // ... existing clients ...
+            SNSClient: sns.NewFromConfig(cfg),
+        }
+    }
+    ```
+  </Step>
+
+  <Step title="Add a verify function in verify.go">
+    Create the verification function that checks whether the SNS topic exists in AWS. Add it to `verify.go` (or a new file such as `verify_sns.go`):
+
+    ```go
+    func (c *AWSClient) verifySNSTopic(ctx context.Context, topicARN string) (string, bool, error) {
+        _, err := c.SNSClient.GetTopicAttributes(ctx, &sns.GetTopicAttributesInput{
+            TopicArn: aws.String(topicARN),
+        })
+        if err != nil {
+            var notFound *types.NotFoundException
+            if errors.As(err, &notFound) {
+                return "", false, nil
+            }
+            return "", false, err
+        }
+        return topicARN, true, nil
+    }
+    ```
+
+    The verify function contract:
+    - Return `liveID, true, nil` when the resource exists in AWS
+    - Return `"", false, nil` when the resource does not exist (not an error — just gone)
+    - Return `"", false, err` when an AWS API call fails unexpectedly
+  </Step>
+
+  <Step title="Add a case to the switch in process.go">
+    Open `process.go` and add a case for `aws_sns_topic` inside the `switch resource.Type` block:
+
+    ```go
+    case "aws_sns_topic":
+        if topicARN, ok := attributes["arn"].(string); ok && topicARN != "" {
+            liveID, exists, err = clients.verifySNSTopic(ctx, topicARN)
+        } else {
+            err = fmt.Errorf("could not find 'arn' attribute for aws_sns_topic")
+        }
+    ```
+
+    The `arn` attribute holds the topic ARN in the Terraform state for `aws_sns_topic`. Check the Terraform resource documentation or inspect a `.tfstate` file to confirm the correct attribute name for other resource types.
+  </Step>
+
+  <Step title="Build and test">
+    Build the binary and run it against a state file that contains an `aws_sns_topic` resource:
+
+    ```bash
+    go build -o reconcile-tfstate .
+
+    ./reconcile-tfstate \
+      -state ./testdata/terraform.tfstate \
+      -region us-east-1
+    ```
+
+    Confirm that SNS topics now appear as `OK`, `DANGEROUS`, or `POTENTIAL_IMPORT` instead of `WARNING`.
+  </Step>
+</Steps>
+
+## How result categories are assigned
+
+After your verify function returns, the shared result-handling logic in `process.go` assigns the final category automatically — you do not need to set it yourself:
+
+| Condition | Category | Action |
+|---|---|---|
+| AWS API error | `ERROR` | Inspect logs; may be a permissions issue |
+| Resource exists, IDs match | `OK` | No action needed |
+| Resource exists, IDs differ | `POTENTIAL_IMPORT` | Suggests `terraform import <addr> <liveID>` |
+| Resource not found in AWS | `DANGEROUS` | Suggests `terraform state rm <addr>` |
+
+## Contributing back
+
+If you add support for a resource type, consider opening a pull request to the upstream repository so others benefit from the work. Include:
+
+- The verify function
+- The switch case
+- Any new AWS client fields and initialization
+- A brief description of which Terraform attribute you used as the resource identifier
+
+<Tip>
+Look at existing verify functions for patterns around pagination, retries, and error handling before writing a new one. Keeping the style consistent makes review easier.
+</Tip>

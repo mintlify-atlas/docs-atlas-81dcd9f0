@@ -1,0 +1,149 @@
+---
+title: 'Backups and reports'
+description: 'reconcile-tfstate automatically creates backups of your state file and reconciliation reports on every run.'
+---
+
+Every time you run `reconcile-tfstate`, it automatically saves backup copies of your state file and generates reconciliation reports — before and after any changes. You do not need to opt in; backups are always created.
+
+---
+
+## What gets backed up
+
+Each run produces up to 4 files in the backup directory:
+
+<CardGroup cols={2}>
+  <Card title="Original state" icon="database">
+    A snapshot of your state file as it was at the start of the run, before any `terraform import` or `terraform state rm` commands were applied.
+  </Card>
+  <Card title="New state" icon="floppy-disk">
+    A snapshot of your state file after all remediation commands were executed. Identical to the original if no commands ran.
+  </Card>
+  <Card title="Text report" icon="file-lines">
+    The full human-readable reconciliation report, including all categorized results, generated commands, and any command execution logs.
+  </Card>
+  <Card title="JSON report" icon="brackets-curly">
+    The complete JSON output for the run. This is the same structure produced when you use the `-json` flag.
+  </Card>
+</CardGroup>
+
+---
+
+## Backup directory structure
+
+Backups are organized by year, month, and timestamp:
+
+```
+<backups-dir>/
+└── YYYY/
+    └── MM/
+        └── DD-HH-MM-SS/
+            ├── original.<basename>.tfstate
+            ├── new.<basename>.tfstate
+            ├── report.<basename>.txt
+            └── report.<basename>.json
+```
+
+The `<basename>` is derived from your state file name. For example, if your state file is `dev.tfstate`, the backup files are named:
+
+```text
+./backups/2026/04/02-15-04-05/original.dev.tfstate
+./backups/2026/04/02-15-04-05/new.dev.tfstate
+./backups/2026/04/02-15-04-05/report.dev.txt
+./backups/2026/04/02-15-04-05/report.dev.json
+```
+
+<Tip>
+  The timestamp format is `DD-HH-MM-SS` (day, hour, minute, second). Each run gets its own timestamped subdirectory, so repeated runs never overwrite previous backups.
+</Tip>
+
+---
+
+## Customizing the backup directory
+
+By default, backups are written to `./backups` relative to your working directory. Use the `-backups-dir` flag to specify a different location:
+
+```bash
+reconcile-tfstate \
+  -state terraform.tfstate \
+  -region us-east-1 \
+  -backups-dir /var/backups/terraform
+```
+
+The directory is created automatically if it does not exist.
+
+---
+
+## SHA256 checksums
+
+`reconcile-tfstate` calculates a SHA256 checksum for each backup file. You can find all four checksums in the JSON output under the `backup` key:
+
+```bash
+reconcile-tfstate -state terraform.tfstate -region us-east-1 -json \
+  | jq '.backup'
+```
+
+```json
+{
+  "original_path": "./backups/2026/04/02-15-04-05/original.dev.tfstate",
+  "original_checksum": "e3b0c44298fc1c149afb4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "new_path": "./backups/2026/04/02-15-04-05/new.dev.tfstate",
+  "new_checksum": "a665a45920422f9d417e4867efdc4fb8a04a1f3fff1fa07e998e86f7f7a27ae3",
+  "report_path": "./backups/2026/04/02-15-04-05/report.dev.txt",
+  "report_checksum": "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824",
+  "json_report_path": "./backups/2026/04/02-15-04-05/report.dev.json",
+  "json_report_checksum": "82e35a63ceba37e9646434c5dd412ea577596f72d30b0d6a43b9a2be8aeabe5a"
+}
+```
+
+Use these checksums to verify file integrity or detect whether the state actually changed between the original and new snapshots.
+
+---
+
+## What the text report contains
+
+The text report (`.txt` backup) includes all of the following:
+
+<Steps>
+  <Step title="Report header">
+    State file path, state format version, Terraform version, AWS region, and concurrency setting.
+  </Step>
+  <Step title="State file checksums">
+    SHA256 hashes of the original and modified state files, and a note indicating whether the state file content changed during the run.
+  </Step>
+  <Step title="Categorized results">
+    All 7 result categories with their full message lists, sorted alphabetically by Terraform address within each category.
+  </Step>
+  <Step title="Remediation commands">
+    The consolidated "RUN THESE COMMANDS" block listing all `terraform import` and `terraform state rm` commands generated from `POTENTIAL_IMPORT`, `DANGEROUS`, and `REGION_MISMATCH` results.
+  </Step>
+  <Step title="Command execution logs">
+    If you ran with `--should-execute`, the stdout, stderr, and exit code for each command that was executed.
+  </Step>
+  <Step title="Application errors">
+    Any top-level application errors encountered during the run.
+  </Step>
+</Steps>
+
+---
+
+## S3-backed state
+
+When you use an S3 URI as the state source, `reconcile-tfstate` uploads the backup files to S3 alongside the updated state file after remediation.
+
+<Note>
+  Backups are always created locally first, regardless of whether you are using local or S3-backed state. The S3 upload is an additional step that happens after local backups are written.
+</Note>
+
+The text report printed at the end of an S3 run includes an `aws s3 cp` instruction showing you exactly how to upload the modified local state file back to S3 with versioning preserved:
+
+```text
+--- S3 STATE FILE UPLOAD INSTRUCTION ---
+After you have executed the `terraform import` and `terraform state rm` commands above, your local state 
+file '/tmp/tfstate-download-309601416.tfstate' will be modified. 
+To upload the updated state file back to S3 (preserving history with versioning), run:
+
+   aws s3 cp /tmp/tfstate-download-309601416.tfstate \
+          s3://acme-terraform-tfstate/state/terraform.tfstate \
+          --metadata-directive REPLACE \
+          --acl bucket-owner-full-control
+```

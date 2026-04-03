@@ -1,0 +1,146 @@
+---
+title: "Supported resources overview"
+description: "A summary of every AWS resource type that reconcile-tfstate verifies, how verification works, and what happens for unsupported resources."
+---
+
+`reconcile-tfstate` reads every managed resource from your Terraform state file and verifies each one against live AWS APIs. Resources are organized into categories based on how the tool handles them.
+
+## Resource categories
+
+| Category | Behavior |
+|---|---|
+| **Supported** | The tool queries the corresponding AWS API and classifies the result as `OK`, `DANGEROUS`, `POTENTIAL_IMPORT`, `ERROR`, or `REGION_MISMATCH`. |
+| **Data / local** | Resources that have no live AWS representation (data sources, local files, random values). Always classified as `INFO` — no API call is made. |
+| **Unsupported** | Resource types not implemented in the checker. Always classified as `WARNING` with a message asking you to verify manually. |
+
+## Region mismatch pre-check
+
+Before making any AWS API call, `reconcile-tfstate` inspects the resource's attributes for an ARN. If it finds one, it extracts the region embedded in the ARN and compares it to the value you passed with `-region`.
+
+If the regions differ, the resource is immediately classified as `REGION_MISMATCH` and no API call is made. This catches resources that were created in a different region than the one you are checking.
+
+The following ARN-bearing attributes are checked:
+
+```
+arn                    load_balancer_arn     target_group_arn
+rule_arn               certificate_arn       instance_profile_arn
+role_arn               function_arn          distribution_arn
+autoscaling_group_arn  policy_arn            alarm_arn
+bucket_arn             service_arn           task_definition_arn
+```
+
+<Note>
+  If a resource has no ARN attribute, the region pre-check is skipped and the tool proceeds directly to the AWS API call.
+</Note>
+
+## Unsupported resources
+
+When the tool encounters a resource type it does not recognize, it emits:
+
+```
+WARNING: Resource type 'X' not supported by this checker. Manual verification needed.
+```
+
+No AWS API call is made. You must verify these resources manually. See [Extending resources](/guides/extending-resources) if you want to add support for a new resource type.
+
+## Data and local resources
+
+The following resource types are classified as `INFO` automatically, with no AWS verification:
+
+| Terraform type | Description |
+|---|---|
+| `aws_caller_identity` | Data source — returns current AWS account identity |
+| `aws_iam_policy_document` | Data source — generates an IAM policy JSON document |
+| `archive_file` | Local provider — creates a ZIP archive |
+| `local_file` | Local provider — writes a file to disk |
+| `random_password` | Random provider — generates a random string |
+
+### `aws_region` special case
+
+The `aws_region` data source receives special handling. Instead of being skipped, the tool compares the `name` attribute stored in state against the value you passed with `-region`. If they differ, the resource is classified as `REGION_MISMATCH`.
+
+## All supported resource types
+
+### Compute
+
+| Terraform type | AWS service | Lookup attribute |
+|---|---|---|
+| `aws_instance` | EC2 | `id` (instance ID) |
+| `aws_key_pair` | EC2 | `key_name` |
+| `aws_launch_template` | EC2 | `id` or `name` |
+| `aws_autoscaling_group` | Auto Scaling | `name` |
+| `aws_autoscaling_policy` | Auto Scaling | ARN or `name` + ASG name |
+| `aws_ami` | EC2 | `id` (image ID) |
+| `aws_eip` | EC2 | `allocation_id` |
+| `aws_cloudwatch_log_group` | CloudWatch Logs | `name` |
+| `aws_cloudwatch_metric_alarm` | CloudWatch | `alarm_name` |
+
+See [Compute resources](/resources/compute) for full details.
+
+### Networking
+
+| Terraform type | AWS service | Lookup attribute |
+|---|---|---|
+| `aws_security_group` | EC2 | `id` or `name` |
+| `aws_security_group_rule` | EC2 | `security_group_rule_id` |
+| `aws_vpc` | EC2 | VPC ID |
+| `aws_subnet` | EC2 | Subnet ID |
+| `aws_internet_gateway` | EC2 | IGW ID |
+| `aws_nat_gateway` | EC2 | NAT gateway ID |
+| `aws_route` | EC2 | Route table ID + destination CIDR |
+| `aws_route_table` | EC2 | Route table ID |
+| `aws_route_table_association` | EC2 | Association ID |
+| `aws_route53_zone` | Route 53 | Zone ID or name |
+| `aws_route53_record` | Route 53 | Zone ID + record name + record type |
+| `aws_lb` | Elastic Load Balancing | ARN or name |
+| `aws_lb_listener` | Elastic Load Balancing | ARN or load balancer ARN |
+| `aws_lb_target_group` | Elastic Load Balancing | ARN or name |
+| `aws_lb_listener_rule` | Elastic Load Balancing | ARN or listener ARN |
+| `aws_lb_listener_certificate` | Elastic Load Balancing | Listener ARN + certificate ARN |
+| `aws_acm_certificate` | ACM | Certificate ARN |
+| `aws_acm_certificate_validation` | ACM | Certificate ARN |
+| `aws_cloudfront_distribution` | CloudFront | Distribution ID |
+| `aws_cloudfront_origin_access_identity` | CloudFront | OAI ID |
+
+See [Networking resources](/resources/networking) for full details.
+
+### Storage
+
+| Terraform type | AWS service | Lookup attribute |
+|---|---|---|
+| `aws_s3_bucket` | S3 | Bucket name |
+| `aws_s3_bucket_policy` | S3 | Bucket name |
+| `aws_s3_bucket_acl` | S3 | Bucket name |
+| `aws_s3_bucket_ownership_controls` | S3 | Bucket name |
+| `aws_s3_bucket_public_access_block` | S3 | Bucket name |
+| `aws_s3_bucket_website_configuration` | S3 | Bucket name |
+| `aws_s3_bucket_cors_configuration` | S3 | Bucket name |
+| `aws_s3_bucket_notification` | S3 | Bucket name |
+| `aws_s3_object` | S3 | Bucket name + object key |
+| `aws_ssm_parameter` | SSM | Parameter name |
+| `aws_secretsmanager_secret` | Secrets Manager | Secret ID |
+| `aws_secretsmanager_secret_version` | Secrets Manager | Secret ID + version ID |
+
+See [Storage resources](/resources/storage) for full details.
+
+### IAM and security
+
+| Terraform type | AWS service | Lookup attribute |
+|---|---|---|
+| `aws_iam_instance_profile` | IAM | Profile name |
+| `aws_iam_role` | IAM | Role name |
+| `aws_iam_role_policy` | IAM | Role name + policy name |
+
+See [IAM and security resources](/resources/iam-security) for full details.
+
+### Containers and serverless
+
+| Terraform type | AWS service | Lookup attribute |
+|---|---|---|
+| `aws_ecs_cluster` | ECS | Cluster name |
+| `aws_ecs_service` | ECS | Cluster name + service name |
+| `aws_ecs_task_definition` | ECS | Task definition ARN |
+| `aws_lambda_function` | Lambda | Function name |
+| `aws_lambda_permission` | Lambda | Function name + statement ID |
+
+See [Containers and serverless resources](/resources/containers-serverless) for full details.

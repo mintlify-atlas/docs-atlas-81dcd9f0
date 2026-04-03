@@ -1,0 +1,151 @@
+---
+title: "Storage resources"
+description: "How reconcile-tfstate verifies S3 buckets and objects, SSM parameters, and Secrets Manager secrets."
+---
+
+This page covers S3 bucket configuration resources, S3 objects, SSM Parameter Store parameters, and Secrets Manager secrets.
+
+## S3 buckets
+
+Each S3 bucket configuration resource is verified using its specific AWS API call. The tool reads the `bucket` attribute to identify which bucket to check, then queries the corresponding S3 API for the specific configuration. This means the tool verifies whether the configuration itself exists, not just the bucket.
+
+<AccordionGroup>
+  <Accordion title="aws_s3_bucket">
+    The primary bucket resource. Reads the `bucket` attribute and calls `HeadBucket`. If access is denied (403 Forbidden), the tool logs a warning and treats the bucket as existing.
+
+    **Possible results:**
+
+    | Result | Meaning |
+    |---|---|
+    | `OK` | Bucket exists and is accessible |
+    | `DANGEROUS` | Bucket not found |
+    | `ERROR` | AWS API call failed |
+  </Accordion>
+
+  <Accordion title="aws_s3_bucket_policy">
+    Reads the `bucket` attribute and calls `GetBucketPolicy`. Returns `OK` if a policy exists, `DANGEROUS` if no policy is found (`NoSuchBucketPolicy`).
+
+    **Possible results:** `OK`, `DANGEROUS`, `ERROR`
+  </Accordion>
+
+  <Accordion title="aws_s3_bucket_acl">
+    Reads the `bucket` attribute and calls `GetBucketAcl`. Returns `OK` if the ACL is retrievable.
+
+    **Possible results:** `OK`, `DANGEROUS`, `ERROR`
+
+    <Note>
+      S3 Object Ownership settings may disable ACLs on a bucket. This check confirms the ACL is accessible, not that specific grants are configured.
+    </Note>
+  </Accordion>
+
+  <Accordion title="aws_s3_bucket_ownership_controls">
+    Reads the `bucket` attribute and calls `GetBucketOwnershipControls`. Returns `DANGEROUS` if no ownership controls are explicitly set (`OwnershipControlsNotFoundError`).
+
+    **Possible results:** `OK`, `DANGEROUS`, `ERROR`
+  </Accordion>
+
+  <Accordion title="aws_s3_bucket_public_access_block">
+    Reads the `bucket` attribute and calls `GetPublicAccessBlock`. Returns `DANGEROUS` if no public access block is configured (`NoSuchPublicAccessBlockConfiguration`).
+
+    **Possible results:** `OK`, `DANGEROUS`, `ERROR`
+  </Accordion>
+
+  <Accordion title="aws_s3_bucket_website_configuration">
+    Reads the `bucket` attribute and calls `GetBucketWebsite`. Returns `DANGEROUS` if no website configuration is set (`NoSuchWebsiteConfiguration`).
+
+    **Possible results:** `OK`, `DANGEROUS`, `ERROR`
+  </Accordion>
+
+  <Accordion title="aws_s3_bucket_cors_configuration">
+    Reads the `bucket` attribute and calls `GetBucketCors`. Returns `DANGEROUS` if no CORS configuration exists (`NoSuchCORSConfiguration`).
+
+    **Possible results:** `OK`, `DANGEROUS`, `ERROR`
+  </Accordion>
+
+  <Accordion title="aws_s3_bucket_notification">
+    Reads the `bucket` attribute and calls `GetBucketNotificationConfiguration`. Returns `OK` only if at least one Lambda, queue, or topic notification is configured; returns `DANGEROUS` if the configuration is empty.
+
+    **Possible results:** `OK`, `DANGEROUS`, `ERROR`
+  </Accordion>
+</AccordionGroup>
+
+<Warning>
+  S3 bucket configuration resources verify the presence of the specific configuration, not the exact settings. For example, `aws_s3_bucket_policy` returns `OK` if any policy exists — even if the policy content has drifted from what Terraform expects. Use `terraform plan` to detect configuration-level drift.
+</Warning>
+
+## S3 objects
+
+### `aws_s3_object`
+
+The tool reads two attributes from state — `bucket` and `key` — and calls `HeadObject` to verify the object exists.
+
+**Possible results:**
+
+| Result | Meaning |
+|---|---|
+| `OK` | Object exists at the given key in the bucket |
+| `DANGEROUS` | Object not found — it may have been deleted or the key changed |
+| `ERROR` | Bucket name or key missing from state, or API call failed |
+
+<Note>
+  The tool does not verify object content, ETag, or metadata — only that the object key exists in the bucket.
+</Note>
+
+---
+
+## SSM Parameter Store
+
+### `aws_ssm_parameter`
+
+The tool reads the `name` attribute (the parameter path, e.g., `/myapp/database/password`) and calls `GetParameter`.
+
+**Possible results:**
+
+| Result | Meaning |
+|---|---|
+| `OK` | Parameter exists |
+| `DANGEROUS` | Parameter not found — it may have been deleted |
+| `ERROR` | API call failed (e.g., insufficient IAM permissions) |
+
+<Info>
+  The IAM principal running `reconcile-tfstate` needs `ssm:GetParameter` permission on the parameters being verified. For `SecureString` parameters, it also needs `kms:Decrypt` for the associated KMS key.
+</Info>
+
+---
+
+## Secrets Manager
+
+### `aws_secretsmanager_secret`
+
+The tool reads the `id` attribute (the secret ARN or name) and calls `DescribeSecret`.
+
+**Possible results:**
+
+| Result | Meaning |
+|---|---|
+| `OK` | Secret exists |
+| `DANGEROUS` | Secret not found — it may have been deleted or scheduled for deletion |
+| `REGION_MISMATCH` | The secret's ARN points to a different region |
+| `ERROR` | API call failed |
+
+<Note>
+  Secrets Manager supports a recovery window before permanent deletion. A secret scheduled for deletion will return `DANGEROUS` because the secret ID is no longer active.
+</Note>
+
+---
+
+### `aws_secretsmanager_secret_version`
+
+The tool reads both the `secret_id` attribute and the `version_id` attribute from state, then calls `GetSecretValue` with the specific version ID.
+
+**Possible results:**
+
+| Result | Meaning |
+|---|---|
+| `OK` | Secret version exists and is accessible |
+| `DANGEROUS` | Version not found or has been deprecated |
+| `ERROR` | Secret ID or version ID missing from state, or API call failed |
+
+<Warning>
+  Secret versions can be automatically deprecated when a new version is created (e.g., after secret rotation). A `DANGEROUS` result for `aws_secretsmanager_secret_version` does not necessarily mean data loss — it may mean the version was superseded by rotation. Check your Secrets Manager rotation configuration before running `terraform state rm`.
+</Warning>

@@ -1,80 +1,194 @@
 ---
-title: "Quickstart"
-description: "Start building awesome documentation in minutes"
+title: 'Quickstart'
+description: 'Install reconcile-tfstate and run your first state reconciliation in under five minutes.'
 ---
 
-## Get started in three steps
+<Steps>
 
-Get your documentation site running locally and make your first customization.
+<Step title="Install reconcile-tfstate">
 
-### Step 1: Set up your local environment
+Install the latest version directly from the Go module proxy:
 
-<AccordionGroup>
-  <Accordion icon="copy" title="Clone your docs locally">
-    During the onboarding process, you created a GitHub repository with your docs content if you didn't already have one. You can find a link to this repository in your [dashboard](https://dashboard.mintlify.com).
-    
-    To clone the repository locally so that you can make and preview changes to your docs, follow the [Cloning a repository](https://docs.github.com/en/repositories/creating-and-managing-repositories/cloning-a-repository) guide in the GitHub docs.
-  </Accordion>
-  <Accordion icon="rectangle-terminal" title="Start the preview server">
-    1. Install the Mintlify CLI: `npm i -g mint`
-    2. Navigate to your docs directory and run: `mint dev`
-    3. Open `http://localhost:3000` to see your docs live!
-    
-    <Tip>Your preview updates automatically as you edit files.</Tip>
-  </Accordion>
-</AccordionGroup>
+```bash
+go install github.com/andreimerlescu/reconcile-tfstate@latest
+```
 
-### Step 2: Deploy your changes
+Verify the binary is on your path:
 
-<AccordionGroup>
-  <Accordion icon="github" title="Install our GitHub app">
-    Install the Mintlify GitHub app from your [dashboard](https://dashboard.mintlify.com/settings/organization/github-app).
-    
-    Our GitHub app automatically deploys your changes to your docs site, so you don't need to manage deployments yourself.
-</Accordion>
-<Accordion icon="palette" title="Update your site name and colors">
-    For a first change, let's update the name and colors of your docs site.
-
-    1. Open `docs.json` in your editor.
-    2. Change the `"name"` field to your project name.
-    3. Update the `"colors"` to match your brand.
-    4. Save and see your changes instantly at `http://localhost:3000`.
-
-    <Tip>Try changing the primary color to see an immediate difference!</Tip>
-  </Accordion>
-</AccordionGroup>
-
-### Step 3: Go live
-
-<Accordion icon="rocket" title="Publish your docs">
-  1. Commit and push your changes.
-  2. Your docs will update and be live in moments!
-</Accordion>
-
-## Next steps
-
-Now that you have your docs running, explore these key features:
-
-<CardGroup cols={2}>
-
-<Card title="Write Content" icon="pen-to-square" href="/essentials/markdown">
-  Learn MDX syntax and start writing your documentation.
-</Card>
-
-<Card title="Customize style" icon="palette" href="/essentials/settings">
-  Make your docs match your brand perfectly.
-</Card>
-
-<Card title="Add code examples" icon="square-code" href="/essentials/code">
-  Include syntax-highlighted code blocks.
-</Card>
-
-<Card title="API documentation" icon="code" href="/api-reference/introduction">
-  Auto-generate API docs from OpenAPI specs.
-</Card>
-
-</CardGroup>
+```bash
+which reconcile-tfstate
+reconcile-tfstate -v
+```
 
 <Note>
-  **Need help?** See our [full documentation](https://mintlify.com/docs) or join our [community](https://mintlify.com/community).
+You need Go 1.24 or later. Run `go version` to check. If you need a pre-built binary instead, see the [Installation](/installation) page.
 </Note>
+
+</Step>
+
+<Step title="Configure AWS credentials">
+
+`reconcile-tfstate` uses the standard AWS credential chain. Any of the following methods work:
+
+<Tabs>
+  <Tab title="Environment variables">
+
+```bash
+export AWS_ACCESS_KEY_ID=your-access-key
+export AWS_SECRET_ACCESS_KEY=your-secret-key
+export AWS_REGION=us-west-2
+```
+
+  </Tab>
+  <Tab title="AWS CLI">
+
+```bash
+aws configure
+```
+
+This writes credentials to `~/.aws/credentials` and the region to `~/.aws/config`.
+
+  </Tab>
+  <Tab title="IAM role">
+
+No configuration needed when running on an EC2 instance, ECS task, or Lambda function with an attached IAM role. The credential chain picks up the instance metadata automatically.
+
+  </Tab>
+</Tabs>
+
+<Tip>
+Use the `-region` flag to target a specific AWS region if your state file contains resources outside your default region.
+</Tip>
+
+</Step>
+
+<Step title="Run against a state file">
+
+<Tabs>
+  <Tab title="Local state file">
+
+Point the tool at any local `.tfstate` file:
+
+```bash
+reconcile-tfstate -state dev.tfstate
+```
+
+Use `-concurrency` to tune the number of parallel AWS API calls (default is `10`):
+
+```bash
+reconcile-tfstate -state dev.tfstate -concurrency 20
+```
+
+  </Tab>
+  <Tab title="S3 state file">
+
+Provide an S3 URI to download and inspect a remote state file:
+
+```bash
+reconcile-tfstate -s3-state s3://acme-terraform-tfstate/state/terraform.tfstate
+```
+
+The tool downloads the file to a temporary path, runs reconciliation, and cleans up automatically.
+
+  </Tab>
+</Tabs>
+
+</Step>
+
+<Step title="Interpret the output">
+
+A successful run produces a structured reconciliation report. Here is a real example from an S3-backed state file:
+
+```text
+Downloading state from s3://acme-terraform-tfstate/state/terraform.tfstate to /tmp/tfstate-download-309601416.tfstate...
+Download complete.
+--- Terraform State Reconciliation Report ---
+State File: /tmp/tfstate-download-309601416.tfstate (State Version: 4, Terraform Version: 1.3.7)
+AWS Region: us-west-2
+Concurrency: 10
+-------------------------------------------
+
+--- INFO Results (9) ---
+INFO: Data/Local resource 'module.ecs_cluster.aws_caller_identity.current'. No external verification needed.
+
+--- OK Results (54) ---
+OK: aws_cloudwatch_log_group.svc (ID: terraform-acme-terraform) exists in state and AWS.
+
+--- WARNING Results (173) ---
+WARNING: Resource type 'aws_instance' not supported by this checker. Manual verification needed.
+
+--- POTENTIAL IMPORT Results (2) ---
+POTENTIAL_IMPORT: module.acme-registry.aws_route53_zone.domain exists in AWS with ID '/hostedzone/Z2338249CVK734QUI1X3'. State ID: 'Z4824184CVK713QUIOX2'.
+
+--- RUN THESE COMMANDS (2) ---
+   terraform import module.acme-registry.aws_route53_zone.domain /hostedzone/Z4824184CVK713QUIOX2
+```
+
+Each section maps to a result category:
+
+| Section | What it means |
+|---|---|
+| `INFO` | Data sources and locals — safely ignored. |
+| `OK` | Resources confirmed healthy in AWS. Nothing to do. |
+| `WARNING` | Resource types the tool cannot verify yet — check manually. |
+| `POTENTIAL_IMPORT` | ID mismatch between state and AWS — needs a `terraform import`. |
+| `RUN THESE COMMANDS` | The exact commands to fix every actionable result. |
+
+<Note>
+`DANGEROUS` resources (in state but absent from AWS) appear in their own section when present. Treat these with care — running `terraform apply` against them may attempt to recreate or error on the missing resource.
+</Note>
+
+Add `-json` to get machine-readable output instead:
+
+```bash
+reconcile-tfstate -state dev.tfstate -json
+```
+
+</Step>
+
+<Step title="Run remediation commands">
+
+You have two options for applying the suggested fixes:
+
+<Tabs>
+  <Tab title="Manual (recommended)">
+
+Copy the commands from the `RUN THESE COMMANDS` section and review each one before running:
+
+```bash
+terraform import module.acme-registry.aws_route53_zone.domain /hostedzone/Z4824184CVK713QUIOX2
+```
+
+This gives you full control and lets you run the commands from the correct Terraform working directory.
+
+  </Tab>
+  <Tab title="Auto-execute">
+
+Pass `-should-execute` to have the tool run the suggested commands automatically:
+
+```bash
+reconcile-tfstate -state dev.tfstate -should-execute
+```
+
+Use `-tf-dir` if your Terraform configuration is not in the current directory:
+
+```bash
+reconcile-tfstate -state dev.tfstate -should-execute -tf-dir ./environments/dev
+```
+
+<Warning>
+`-should-execute` runs `terraform import` and `terraform state rm` commands without further prompting. Do a dry run first to review the report before enabling this flag in CI or against production state.
+</Warning>
+
+  </Tab>
+</Tabs>
+
+Backups and reports are written to `./backups` by default. Change the location with `-backups-dir`:
+
+```bash
+reconcile-tfstate -state dev.tfstate -backups-dir /tmp/tfstate-backups
+```
+
+</Step>
+
+</Steps>

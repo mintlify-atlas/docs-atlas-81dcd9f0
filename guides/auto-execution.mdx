@@ -1,0 +1,123 @@
+---
+title: 'Auto-execution'
+description: 'Use --should-execute to automatically run suggested terraform import and terraform state rm commands without manual copy-paste.'
+---
+
+By default, `reconcile-tfstate` performs a dry run: it analyzes your state file, categorizes every resource, and prints suggested commands without running them. The `--should-execute` flag changes that behavior — it runs every suggested command automatically.
+
+<Warning>
+`--should-execute` runs **all** suggested `terraform import` and `terraform state rm` commands without confirmation prompts. Always do a dry run first to review what will be executed before passing this flag.
+</Warning>
+
+## How it works
+
+When you pass `--should-execute`, the tool:
+
+1. Reconciles your state file against AWS (same as a dry run)
+2. Collects all `DANGEROUS` (`terraform state rm`) and `POTENTIAL_IMPORT` (`terraform import`) commands
+3. Runs each command in sequence using your Terraform working directory
+4. Automatically injects `-state=<path>` into each command so Terraform reads and writes the correct state file
+5. If you are using S3 state, uploads the modified state file back to S3 after all commands complete
+
+## The `-tf-dir` flag
+
+Commands run with their working directory set to the path provided by `-tf-dir` (defaults to the current directory). Set this to the directory that contains your Terraform configuration:
+
+```bash
+reconcile-tfstate \
+  -state ./terraform.tfstate \
+  -region us-east-1 \
+  -tf-dir ./infra \
+  --should-execute
+```
+
+This is equivalent to running `terraform import` or `terraform state rm` from inside `./infra`.
+
+## Automatic `-state` injection
+
+You do not need to pass `-state` to each Terraform command yourself. The tool adds it automatically:
+
+| Suggested command | Command actually run |
+|---|---|
+| `terraform import aws_s3_bucket.example my-bucket` | `terraform import -state=/tmp/tfstate-....tfstate aws_s3_bucket.example my-bucket` |
+| `terraform state rm aws_instance.old` | `terraform state rm -state=/tmp/tfstate-....tfstate aws_instance.old` |
+
+If the command already contains a `-state` flag, the tool does not add a second one.
+
+## Recommended workflow
+
+Follow this three-step pattern to safely use auto-execution.
+
+<Steps>
+  <Step title="Dry run — review suggested commands">
+    Run without `--should-execute` to see what the tool would do:
+
+    ```bash
+    reconcile-tfstate \
+      -state ./terraform.tfstate \
+      -region us-east-1
+    ```
+
+    Review the output. Look at every `DANGEROUS` and `POTENTIAL_IMPORT` entry and confirm the suggested commands are correct before proceeding.
+  </Step>
+
+  <Step title="Execute — run with --should-execute">
+    Once you are satisfied with the suggested commands, re-run with `--should-execute`:
+
+    ```bash
+    reconcile-tfstate \
+      -state ./terraform.tfstate \
+      -region us-east-1 \
+      --should-execute
+    ```
+
+    The tool runs each command and prints execution logs inline.
+  </Step>
+
+  <Step title="CI/CD — add JSON output for machine-readable logs">
+    In automated pipelines, combine `--should-execute` with `-json` to get structured output:
+
+    ```bash
+    reconcile-tfstate \
+      -state ./terraform.tfstate \
+      -region us-east-1 \
+      --should-execute \
+      -json
+    ```
+
+    Execution results are included in the JSON output under the `execution_logs` key (see below).
+  </Step>
+</Steps>
+
+## Execution log structure
+
+When using `-json`, each executed command produces an entry in `execution_logs`:
+
+```json
+{
+  "execution_logs": [
+    {
+      "command": "terraform import -state=/tmp/tfstate-309601416.tfstate aws_s3_bucket.example my-bucket",
+      "stdout": "Import successful!",
+      "stderr": "",
+      "exit_code": 0
+    },
+    {
+      "command": "terraform state rm -state=/tmp/tfstate-309601416.tfstate aws_instance.old",
+      "stdout": "Removed aws_instance.old\nSuccessfully removed 1 resource instance(s).",
+      "stderr": "",
+      "exit_code": 0
+    }
+  ]
+}
+```
+
+If a command fails, its `error` field is populated. The tool captures and records stdout and stderr for every command, even when an error occurs, so you have a full record for debugging.
+
+## S3 state upload after execution
+
+If you use `-s3-state` instead of `-state`, the tool uploads the modified state file back to S3 automatically after all commands finish. You do not need to run `aws s3 cp` manually. See [S3 workflow](/guides/s3-workflow) for details.
+
+<Note>
+`--should-execute` does not auto-approve or skip any Terraform confirmation prompts. It runs the exact commands that the dry run would have suggested — nothing more, nothing less.
+</Note>

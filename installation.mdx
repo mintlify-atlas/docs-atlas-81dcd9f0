@@ -1,0 +1,141 @@
+---
+title: 'Installation'
+description: 'Install reconcile-tfstate via go install or build it from source for your target platform.'
+---
+
+## Prerequisites
+
+- **Go 1.24.5+** — required for `go install` and for building from source.
+- AWS credentials available in your environment (for runtime use, not installation).
+
+Check your Go version:
+
+```bash
+go version
+```
+
+## Install via go install
+
+The fastest way to install `reconcile-tfstate` is with `go install`. This downloads, compiles, and places the binary in your `$GOPATH/bin` directory:
+
+```bash
+go install github.com/andreimerlescu/reconcile-tfstate@latest
+```
+
+Make sure `$GOPATH/bin` (usually `~/go/bin`) is on your `PATH`:
+
+```bash
+export PATH="$PATH:$(go env GOPATH)/bin"
+```
+
+Add that line to your shell profile (`.bashrc`, `.zshrc`, etc.) to make it permanent.
+
+## Build from source
+
+Clone the repository and use the Makefile to build a binary for your platform.
+
+<Steps>
+
+<Step title="Clone the repository">
+
+```bash
+git clone https://github.com/andreimerlescu/reconcile-tfstate.git
+cd reconcile-tfstate
+```
+
+</Step>
+
+<Step title="Build for your platform">
+
+<CodeGroup>
+
+```bash all platforms
+# Builds binaries for all supported targets
+make all
+```
+
+```bash macOS (Apple Silicon)
+make darwin-arm64
+```
+
+```bash macOS (Intel)
+make darwin-amd64
+```
+
+```bash Linux (x86-64)
+make linux-amd64
+```
+
+```bash Linux (ARM64)
+make linux-arm64
+```
+
+```bash Windows (x86-64)
+make windows-amd64
+```
+
+</CodeGroup>
+
+Compiled binaries are written to the `bin/` directory.
+
+</Step>
+
+<Step title="Move the binary to your PATH">
+
+```bash
+# Example for Linux x86-64
+sudo mv bin/reconcile-tfstate-linux-amd64 /usr/local/bin/reconcile-tfstate
+sudo chmod +x /usr/local/bin/reconcile-tfstate
+```
+
+</Step>
+
+</Steps>
+
+## Supported platforms
+
+| OS | Architecture | Makefile target |
+|---|---|---|
+| macOS | Apple Silicon (ARM64) | `darwin-arm64` |
+| macOS | Intel (AMD64) | `darwin-amd64` |
+| Linux | x86-64 (AMD64) | `linux-amd64` |
+| Linux | ARM64 | `linux-arm64` |
+| Windows | x86-64 (AMD64) | `windows-amd64` |
+
+## Verify the installation
+
+Run the version flag to confirm the binary is installed and accessible:
+
+```bash
+reconcile-tfstate -v
+```
+
+You should see output similar to:
+
+```text
+v1.0.4
+```
+
+Run the help flag to see all available options:
+
+```bash
+reconcile-tfstate -h
+```
+
+<Tip>
+If the command is not found after `go install`, your `$GOPATH/bin` is likely not on your `PATH`. Run `go env GOPATH` to find the correct directory.
+</Tip>
+
+## CLI flags reference
+
+| Flag | Default | Description |
+|---|---|---|
+| `-state` | `terraform.tfstate` | Path to a local Terraform state file. |
+| `-s3-state` | — | S3 URI for a remote state file (e.g. `s3://bucket/key`). |
+| `-region` | `us-west-2` | AWS region for API calls. |
+| `-concurrency` | `10` | Number of concurrent AWS API calls. |
+| `-should-execute` | `false` | Auto-run suggested `terraform import` / `terraform state rm` commands. |
+| `-backups-dir` | `./backups` | Directory for local backups and reports. |
+| `-json` | `false` | Output results as JSON to stdout. |
+| `-tf-dir` | `.` | Terraform working directory used when executing commands. |
+| `-v` | — | Print the version and exit. |

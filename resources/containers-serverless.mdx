@@ -1,0 +1,153 @@
+---
+title: "Containers and serverless resources"
+description: "How reconcile-tfstate verifies ECS clusters, services, task definitions, Lambda functions, and Lambda permissions."
+---
+
+This page covers ECS and Lambda resource types. These resources often depend on each other and on IAM roles — a `DANGEROUS` result on any one of them can have cascading effects on your workloads.
+
+<Tip>
+  ECS services, task definitions, and Lambda functions all carry ARNs. `reconcile-tfstate` performs a [region mismatch pre-check](/resources/overview#region-mismatch-pre-check) on any ARN-bearing attribute before making an AWS API call.
+</Tip>
+
+---
+
+## ECS
+
+### `aws_ecs_cluster`
+
+The tool reads the `name` attribute from state and calls `DescribeClusters`.
+
+**Required attribute:** `name`
+
+**Possible results:**
+
+| Result | Meaning |
+|---|---|
+| `OK` | Cluster exists and is `ACTIVE` |
+| `DANGEROUS` | Cluster not found or in `INACTIVE` / `PROVISIONING` state |
+| `ERROR` | Name missing from state or API call failed |
+
+<Note>
+  ECS clusters can exist in an `INACTIVE` state after all services and container instances are removed. The tool treats any cluster that is not `ACTIVE` the same as one that does not exist.
+</Note>
+
+---
+
+### `aws_ecs_service`
+
+The tool reads two attributes — `cluster` (the cluster name or ARN) and `name` (the service name) — and calls `DescribeServices`.
+
+**Required attributes:** `cluster`, `name`
+
+**Possible results:**
+
+| Result | Meaning |
+|---|---|
+| `OK` | Service exists in the cluster and is `ACTIVE` |
+| `DANGEROUS` | Service not found or has been drained and deleted |
+| `REGION_MISMATCH` | The `service_arn` attribute points to a different region |
+| `ERROR` | Cluster name or service name missing from state |
+
+<Warning>
+  If the ECS cluster itself is missing (`DANGEROUS`), the ECS service check will also fail because the cluster reference is required for the `DescribeServices` call. Resolve cluster-level issues before diagnosing service-level issues.
+</Warning>
+
+---
+
+### `aws_ecs_task_definition`
+
+The tool reads the `arn` attribute (the full task definition ARN, including the revision, e.g., `arn:aws:ecs:us-east-1:123456789012:task-definition/myapp:42`) and calls `DescribeTaskDefinition`.
+
+**Required attribute:** `arn` (task definition ARN with revision)
+
+**Possible results:**
+
+| Result | Meaning |
+|---|---|
+| `OK` | Task definition revision exists |
+| `DANGEROUS` | Task definition not found — the revision may have been deregistered |
+| `REGION_MISMATCH` | The task definition ARN points to a different region |
+| `ERROR` | ARN missing from state or API call failed |
+
+<Note>
+  ECS task definitions are versioned by revision number. Each `terraform apply` that changes the task definition creates a new revision. A `DANGEROUS` result may mean an older revision was deregistered — check whether a newer revision exists before running `terraform state rm`.
+</Note>
+
+---
+
+## Lambda
+
+### `aws_lambda_function`
+
+The tool reads the `function_name` attribute and calls `GetFunction`.
+
+**Required attribute:** `function_name`
+
+**Possible results:**
+
+| Result | Meaning |
+|---|---|
+| `OK` | Function exists |
+| `DANGEROUS` | Function not found — it may have been deleted manually |
+| `REGION_MISMATCH` | The `function_arn` attribute points to a different region |
+| `ERROR` | Function name missing from state or API call failed |
+
+---
+
+### `aws_lambda_permission`
+
+Lambda resource-based policies are stored as individual permission statements. Each `aws_lambda_permission` resource maps to one statement in the function's policy.
+
+The tool reads two attributes — `function_name` and `statement_id` — and calls `GetPolicy` to retrieve the function's resource policy, then checks whether a statement with the matching `statement_id` exists.
+
+**Required attributes:** `function_name`, `statement_id`
+
+**Possible results:**
+
+| Result | Meaning |
+|---|---|
+| `OK` | Statement ID exists in the function's resource policy |
+| `DANGEROUS` | Statement not found — the permission may have been removed manually |
+| `ERROR` | Function name or statement ID missing from state, function has no policy, or API call failed |
+
+<Note>
+  If the Lambda function itself is missing (`DANGEROUS`), the permission check will also fail. Always resolve function-level issues first.
+</Note>
+
+---
+
+## Edge cases
+
+<AccordionGroup>
+  <Accordion title="ECS cluster name vs. ARN in aws_ecs_service">
+    The `cluster` attribute in an `aws_ecs_service` resource can be either a cluster name or a full cluster ARN, depending on how you wrote your Terraform configuration. `reconcile-tfstate` handles both formats: if the value looks like an ARN, it uses it directly; otherwise it treats it as a name and constructs the lookup accordingly.
+  </Accordion>
+
+  <Accordion title="Lambda functions with qualifiers">
+    `reconcile-tfstate` verifies the function itself using `GetFunction`. Qualifiers (aliases and version ARNs) stored in `qualifier` attributes are not separately verified. If you manage Lambda aliases with `aws_lambda_alias`, those resources will produce a `WARNING` because they are not yet supported.
+  </Accordion>
+
+  <Accordion title="Deregistered ECS task definition revisions">
+    AWS allows you to deregister task definition revisions, but deregistered revisions still appear in the API response with a `INACTIVE` status. The tool checks for both existence and active status, so a deregistered revision will be classified as `DANGEROUS` rather than `OK`.
+  </Accordion>
+</AccordionGroup>
+
+---
+
+## Permissions reference
+
+The IAM principal running `reconcile-tfstate` needs the following permissions to verify containers and serverless resources:
+
+```json
+{
+  "Effect": "Allow",
+  "Action": [
+    "ecs:DescribeClusters",
+    "ecs:DescribeServices",
+    "ecs:DescribeTaskDefinition",
+    "lambda:GetFunction",
+    "lambda:GetPolicy"
+  ],
+  "Resource": "*"
+}
+```

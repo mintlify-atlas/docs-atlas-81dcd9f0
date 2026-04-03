@@ -1,0 +1,296 @@
+---
+title: 'JSON mode'
+description: 'Use the -json flag to get machine-readable output from reconcile-tfstate for CI/CD pipelines, automation, and scripting.'
+---
+
+By default, `reconcile-tfstate` prints a human-readable text report to stdout. Pass the `-json` flag to output a structured JSON object instead. This is the recommended mode for CI/CD pipelines, automated workflows, and any script that needs to parse results programmatically.
+
+<Note>
+  When you use `-json`, the text report header and categorized result lines are suppressed. Only the JSON object is written to stdout, making it safe to pipe directly to `jq` or redirect to a file.
+</Note>
+
+## Enable JSON mode
+
+```bash
+reconcile-tfstate -state terraform.tfstate -region us-east-1 -json
+```
+
+---
+
+## JSON output structure
+
+<ResponseField name="execution_logs" type="CommandExecutionLog[]">
+  Log entries for each remediation command that was executed when `--should-execute` was used. Empty array if no commands were run.
+
+  <Expandable title="CommandExecutionLog properties">
+    <ResponseField name="command" type="string">
+      The full command that was run (e.g. `terraform import ...`).
+    </ResponseField>
+    <ResponseField name="stdout" type="string">
+      Standard output from the command.
+    </ResponseField>
+    <ResponseField name="stderr" type="string">
+      Standard error output from the command.
+    </ResponseField>
+    <ResponseField name="error" type="string">
+      Go error string if the command could not be launched. Omitted when empty.
+    </ResponseField>
+    <ResponseField name="exit_code" type="number">
+      Process exit code. `0` indicates success.
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+<ResponseField name="commands" type="string[]">
+  All remediation commands generated from `POTENTIAL_IMPORT`, `DANGEROUS`, and `REGION_MISMATCH` results. These are the same commands shown in the "RUN THESE COMMANDS" section of the text report.
+</ResponseField>
+
+<ResponseField name="results" type="JSONResults">
+  All categorized results, keyed by category name.
+
+  <Expandable title="JSONResults properties">
+    <ResponseField name="INFO" type="JSONResultItem[]">
+      Data sources and local resources that were skipped.
+    </ResponseField>
+    <ResponseField name="OK" type="JSONResultItem[]">
+      Resources confirmed present in both state and AWS.
+    </ResponseField>
+    <ResponseField name="WARNING" type="JSONResultItem[]">
+      Resources whose type is not supported by the checker.
+    </ResponseField>
+    <ResponseField name="ERROR" type="JSONResultItem[]">
+      Resources that failed verification.
+    </ResponseField>
+    <ResponseField name="POTENTIAL_IMPORT" type="JSONResultItem[]">
+      Resources found in AWS with a different ID than state.
+    </ResponseField>
+    <ResponseField name="DANGEROUS" type="JSONResultItem[]">
+      Resources in state that were not found in AWS.
+    </ResponseField>
+    <ResponseField name="REGION_MISMATCH" type="JSONResultItem[]">
+      Resources whose ARN points to a different region than `-region`.
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+<ResponseField name="state" type="string">
+  Path to the state file that was reconciled (local path or S3 URI).
+</ResponseField>
+
+<ResponseField name="state_checksum" type="string">
+  SHA256 checksum of the state file after any modifications were applied.
+</ResponseField>
+
+<ResponseField name="region" type="string">
+  The AWS region passed via the `-region` flag.
+</ResponseField>
+
+<ResponseField name="local_statefile" type="string">
+  Absolute path to the local copy of the state file used during reconciliation.
+</ResponseField>
+
+<ResponseField name="tf_version" type="string">
+  Terraform version recorded in the state file.
+</ResponseField>
+
+<ResponseField name="application_error" type="string">
+  Top-level application error, if one occurred. Omitted when empty.
+</ResponseField>
+
+<ResponseField name="backup" type="JSONBackupPaths">
+  Paths and checksums for all backup files created during the run.
+
+  <Expandable title="JSONBackupPaths properties">
+    <ResponseField name="original_path" type="string">
+      Path to the backup of the original state file (before any changes).
+    </ResponseField>
+    <ResponseField name="original_checksum" type="string">
+      SHA256 checksum of the original state backup.
+    </ResponseField>
+    <ResponseField name="new_path" type="string">
+      Path to the backup of the state file after remediation commands were applied.
+    </ResponseField>
+    <ResponseField name="new_checksum" type="string">
+      SHA256 checksum of the post-remediation state backup.
+    </ResponseField>
+    <ResponseField name="report_path" type="string">
+      Path to the text reconciliation report backup.
+    </ResponseField>
+    <ResponseField name="report_checksum" type="string">
+      SHA256 checksum of the text report.
+    </ResponseField>
+    <ResponseField name="json_report_path" type="string">
+      Path to the JSON reconciliation report backup.
+    </ResponseField>
+    <ResponseField name="json_report_checksum" type="string">
+      SHA256 checksum of the JSON report.
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+<ResponseField name="state_version" type="number">
+  The state format version (e.g. `4`).
+</ResponseField>
+
+<ResponseField name="concurrency" type="number">
+  Number of concurrent AWS API workers used during reconciliation.
+</ResponseField>
+
+### JSONResultItem
+
+Each item in a result array has the following fields:
+
+<ResponseField name="resource" type="string">
+  The full Terraform address of the resource (e.g. `module.vpc.aws_subnet.private`).
+</ResponseField>
+
+<ResponseField name="kind" type="string">
+  The result category: `INFO`, `OK`, `WARNING`, `ERROR`, `POTENTIAL_IMPORT`, `DANGEROUS`, or `REGION_MISMATCH`.
+</ResponseField>
+
+<ResponseField name="tf_id" type="string">
+  The resource ID as recorded in the Terraform state file.
+</ResponseField>
+
+<ResponseField name="aws_id" type="string">
+  The resource ID found in AWS during live verification. Empty for categories where no AWS lookup was performed.
+</ResponseField>
+
+<ResponseField name="command" type="string">
+  The remediation command generated for this result, if any (e.g. `terraform import ...` or `terraform state rm ...`). Empty string when no command applies.
+</ResponseField>
+
+<ResponseField name="stdout" type="string">
+  Standard output captured when this specific command was executed. Empty if `--should-execute` was not used.
+</ResponseField>
+
+<ResponseField name="stderr" type="string">
+  Standard error captured when this specific command was executed. Empty if `--should-execute` was not used.
+</ResponseField>
+
+---
+
+## Example output
+
+```json
+{
+  "execution_logs": [],
+  "commands": [
+    "terraform import module.acme-registry.aws_route53_zone.domain /hostedzone/Z2338249CVK734QUI1X3",
+    "terraform state rm aws_security_group_rule.legacy"
+  ],
+  "results": {
+    "INFO": [
+      {
+        "resource": "module.ecs_cluster.aws_caller_identity.current",
+        "command": "",
+        "kind": "INFO",
+        "tf_id": "",
+        "aws_id": "",
+        "stdout": "",
+        "stderr": ""
+      }
+    ],
+    "OK": [
+      {
+        "resource": "aws_cloudwatch_log_group.svc",
+        "command": "",
+        "kind": "OK",
+        "tf_id": "terraform-acme-terraform",
+        "aws_id": "terraform-acme-terraform",
+        "stdout": "",
+        "stderr": ""
+      }
+    ],
+    "POTENTIAL_IMPORT": [
+      {
+        "resource": "module.acme-registry.aws_route53_zone.domain",
+        "command": "terraform import module.acme-registry.aws_route53_zone.domain /hostedzone/Z2338249CVK734QUI1X3",
+        "kind": "POTENTIAL_IMPORT",
+        "tf_id": "Z4824184CVK713QUIOX2",
+        "aws_id": "/hostedzone/Z2338249CVK734QUI1X3",
+        "stdout": "",
+        "stderr": ""
+      }
+    ],
+    "DANGEROUS": [
+      {
+        "resource": "aws_security_group_rule.legacy",
+        "command": "terraform state rm aws_security_group_rule.legacy",
+        "kind": "DANGEROUS",
+        "tf_id": "sgrule-0a1b2c3d4e5f",
+        "aws_id": "",
+        "stdout": "",
+        "stderr": ""
+      }
+    ],
+    "WARNING": [],
+    "ERROR": [],
+    "REGION_MISMATCH": []
+  },
+  "state": "s3://acme-terraform-tfstate/state/terraform.tfstate",
+  "state_checksum": "e3b0c44298fc1c149afb4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "region": "us-west-2",
+  "local_statefile": "/tmp/tfstate-download-309601416.tfstate",
+  "tf_version": "1.3.7",
+  "backup": {
+    "original_path": "./backups/2026/04/02-15-04-05/original.dev.tfstate",
+    "original_checksum": "abc123...",
+    "new_path": "./backups/2026/04/02-15-04-05/new.dev.tfstate",
+    "new_checksum": "def456...",
+    "report_path": "./backups/2026/04/02-15-04-05/report.dev.txt",
+    "report_checksum": "ghi789...",
+    "json_report_path": "./backups/2026/04/02-15-04-05/report.dev.json",
+    "json_report_checksum": "jkl012..."
+  },
+  "state_version": 4,
+  "concurrency": 10
+}
+```
+
+---
+
+## Using jq to extract results
+
+Use `jq` to slice out the data you need from the JSON output.
+
+<CodeGroup>
+
+```bash Extract DANGEROUS resources
+reconcile-tfstate -state terraform.tfstate -region us-east-1 -json \
+  | jq '.results.DANGEROUS'
+```
+
+```bash List all remediation commands
+reconcile-tfstate -state terraform.tfstate -region us-east-1 -json \
+  | jq '.commands[]'
+```
+
+```bash Extract POTENTIAL_IMPORT commands only
+reconcile-tfstate -state terraform.tfstate -region us-east-1 -json \
+  | jq '.results.POTENTIAL_IMPORT[].command'
+```
+
+```bash Count results per category
+reconcile-tfstate -state terraform.tfstate -region us-east-1 -json | jq '
+{
+  INFO:             (.results.INFO | length),
+  OK:               (.results.OK | length),
+  WARNING:          (.results.WARNING | length),
+  ERROR:            (.results.ERROR | length),
+  POTENTIAL_IMPORT: (.results.POTENTIAL_IMPORT | length),
+  DANGEROUS:        (.results.DANGEROUS | length),
+  REGION_MISMATCH:  (.results.REGION_MISMATCH | length)
+}'
+```
+
+```bash Write results to a file
+reconcile-tfstate -state terraform.tfstate -region us-east-1 -json \
+  > reconcile-results.json
+```
+
+</CodeGroup>
+
+<Tip>
+  In CI/CD pipelines, exit on any DANGEROUS results by checking the length: `jq 'if (.results.DANGEROUS | length) > 0 then error else . end'`.
+</Tip>

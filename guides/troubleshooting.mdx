@@ -1,0 +1,179 @@
+---
+title: 'Troubleshooting'
+description: 'Diagnose and fix common errors, unexpected results, and performance issues with reconcile-tfstate.'
+---
+
+<AccordionGroup>
+
+  <Accordion title='"State file path or S3 state path is required"'>
+    You must provide exactly one of:
+
+    - `-state <path>` for a local state file
+    - `-s3-state s3://<bucket>/<key>` for a state file in S3
+
+    ```bash
+    # Local state file
+    reconcile-tfstate -state ./terraform.tfstate -region us-east-1
+
+    # S3 state file
+    reconcile-tfstate -s3-state s3://my-bucket/state/terraform.tfstate -region us-east-1
+    ```
+
+    You cannot omit both flags, and you cannot combine them in the same run.
+  </Accordion>
+
+  <Accordion title='"AWS region is required" or wrong region'>
+    The `-region` flag defaults to `us-west-2`. If your resources are in a different region, pass it explicitly:
+
+    ```bash
+    reconcile-tfstate -state ./terraform.tfstate -region us-east-1
+    ```
+
+    If you see `REGION_MISMATCH` results, the resource exists in AWS but in a different region than the one you specified. Run the tool again with the correct `-region` value for that resource. See [Multi-region state](/guides/s3-workflow#multi-region-state) for a pattern to handle resources spread across regions.
+  </Accordion>
+
+  <Accordion title='"Concurrency must be a positive integer"'>
+    The `-concurrency` flag controls how many resources are verified in parallel. It must be a positive integer greater than zero:
+
+    ```bash
+    # Valid
+    reconcile-tfstate -state ./terraform.tfstate -region us-east-1 -concurrency 20
+
+    # Invalid — will error
+    reconcile-tfstate -state ./terraform.tfstate -region us-east-1 -concurrency 0
+    ```
+
+    The default value is used if you omit the flag entirely.
+  </Accordion>
+
+  <Accordion title='"failed to initialize AWS clients" or "failed to load AWS SDK config"'>
+    The tool cannot authenticate to AWS. Check the following:
+
+    **Credentials file:**
+    ```bash
+    cat ~/.aws/credentials
+    # Should contain [default] or a named profile with aws_access_key_id and aws_secret_access_key
+    ```
+
+    **Environment variables:**
+    ```bash
+    export AWS_ACCESS_KEY_ID=...
+    export AWS_SECRET_ACCESS_KEY=...
+    export AWS_SESSION_TOKEN=...   # if using temporary credentials
+    ```
+
+    **AWS profile:**
+    ```bash
+    export AWS_PROFILE=my-profile
+    reconcile-tfstate -state ./terraform.tfstate -region us-east-1
+    ```
+
+    **Verify credentials are working:**
+    ```bash
+    aws sts get-caller-identity
+    ```
+
+    If that command fails, fix your credentials before running `reconcile-tfstate`.
+  </Accordion>
+
+  <Accordion title='"failed to setup state file" or S3 download failed'>
+    This error means the tool could not obtain the state file. Common causes:
+
+    - **Wrong S3 path** — verify the bucket name and key are correct:
+      ```bash
+      aws s3 ls s3://my-bucket/state/terraform.tfstate
+      ```
+    - **Missing `s3:GetObject` permission** — check your IAM policy includes `s3:GetObject` on the state bucket
+    - **Local file not found** — if using `-state`, confirm the path exists:
+      ```bash
+      ls -l ./terraform.tfstate
+      ```
+    - **Wrong region for the S3 bucket** — the `-region` flag also controls which AWS region endpoint is used for S3 access. Make sure it matches the bucket's region.
+  </Accordion>
+
+  <Accordion title='Many WARNING results'>
+    `WARNING` means the resource type is not yet supported by the checker. No automated verification is performed, and no command is suggested. You need to verify those resources manually.
+
+    To add support for a resource type, see [Extending resources](/guides/extending-resources).
+
+    <Tip>
+    Run with `-json` and filter for `WARNING` results to get a clean list of resources needing manual verification:
+
+    ```bash
+    reconcile-tfstate -state ./terraform.tfstate -region us-east-1 -json \
+      | jq '[.results.WARNING[].resource] | unique'
+    ```
+    </Tip>
+  </Accordion>
+
+  <Accordion title='REGION_MISMATCH results'>
+    A `REGION_MISMATCH` result means the tool looked for the resource in the specified region and did not find it, but the resource may exist in a different region.
+
+    Run the tool again targeting the region where the resource actually lives:
+
+    ```bash
+    reconcile-tfstate \
+      -state ./terraform.tfstate \
+      -region eu-west-1
+    ```
+
+    If your state file spans multiple regions, you need to run the tool once per region. See [Multi-region state](/guides/s3-workflow#multi-region-state).
+  </Accordion>
+
+  <Accordion title='ERROR on aws_ecs_cluster or aws_ecs_task_definition'>
+    These errors typically mean the identifying attribute in the state file is `null` or missing:
+
+    - `aws_ecs_cluster` — the cluster name attribute may be null
+    - `aws_ecs_task_definition` — the ARN attribute may be null
+
+    Inspect the state file to confirm:
+
+    ```bash
+    jq '.resources[] | select(.type == "aws_ecs_cluster") | .instances[].attributes' terraform.tfstate
+    ```
+
+    If the attribute is null, the resource may have been created outside Terraform or the state may be corrupted. You may need to manually import or remove the resource.
+  </Accordion>
+
+  <Accordion title='Performance: reconciliation is slow'>
+    The tool verifies resources concurrently. Increase parallelism with `-concurrency`:
+
+    ```bash
+    reconcile-tfstate \
+      -state ./terraform.tfstate \
+      -region us-east-1 \
+      -concurrency 50
+    ```
+
+    Be aware that very high concurrency values can trigger AWS API rate limits, which may cause `ERROR` results. Start at `20`–`50` and adjust based on your account's service quotas.
+  </Accordion>
+
+  <Accordion title='Application crashed or panic'>
+    `reconcile-tfstate` includes a panic handler. If the application crashes:
+
+    - It attempts to upload any backups and reports it has collected to S3 (if using S3 state)
+    - It logs the panic details to stderr
+
+    To recover:
+
+    1. Check stderr output for the panic message and stack trace
+    2. If using S3 state with versioning enabled, list object versions to find the pre-crash state:
+       ```bash
+       aws s3api list-object-versions \
+         --bucket my-bucket \
+         --prefix state/terraform.tfstate
+       ```
+    3. Restore a previous version if the state was corrupted:
+       ```bash
+       aws s3api copy-object \
+         --bucket my-bucket \
+         --copy-source "my-bucket/state/terraform.tfstate?versionId=<version-id>" \
+         --key state/terraform.tfstate
+       ```
+
+    <Warning>
+    Always enable S3 versioning on your state bucket. The panic handler provides a best-effort upload, but versioning is your reliable safety net.
+    </Warning>
+  </Accordion>
+
+</AccordionGroup>

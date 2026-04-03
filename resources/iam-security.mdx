@@ -1,0 +1,114 @@
+---
+title: "IAM and security resources"
+description: "How reconcile-tfstate verifies IAM roles, instance profiles, and inline policies — and why data sources always return INFO."
+---
+
+This page covers IAM resources that `reconcile-tfstate` verifies against live AWS APIs, and explains how data sources and local-only resources are handled.
+
+## IAM resources
+
+<AccordionGroup>
+  <Accordion title="aws_iam_instance_profile">
+    The tool reads the `name` attribute from state and calls `GetInstanceProfile`.
+
+    **Possible results:**
+
+    | Result | Meaning |
+    |---|---|
+    | `OK` | Instance profile exists |
+    | `DANGEROUS` | Instance profile not found — the EC2 instance may lose its IAM association on next launch |
+    | `REGION_MISMATCH` | The `instance_profile_arn` attribute points to a different region |
+    | `ERROR` | API call failed |
+
+    <Note>
+      IAM is a global service, but IAM ARNs embed a region as an empty string (`arn:aws:iam::123456789012:instance-profile/my-profile`). Region mismatch pre-checks on IAM resources are typically a no-op unless your state file contains an unexpected ARN format.
+    </Note>
+  </Accordion>
+
+  <Accordion title="aws_iam_role">
+    The tool reads the `name` attribute from state and calls `GetRole`.
+
+    **Possible results:**
+
+    | Result | Meaning |
+    |---|---|
+    | `OK` | Role exists |
+    | `DANGEROUS` | Role not found — any resource that assumes this role will fail |
+    | `REGION_MISMATCH` | The `role_arn` attribute points to a different region |
+    | `ERROR` | API call failed |
+  </Accordion>
+
+  <Accordion title="aws_iam_role_policy">
+    Represents an inline policy attached directly to a role (not a standalone `aws_iam_policy`). The tool reads both `role` (the role name) and `name` (the policy name) from state, then calls `GetRolePolicy`.
+
+    **Possible results:**
+
+    | Result | Meaning |
+    |---|---|
+    | `OK` | Inline policy exists on the role |
+    | `DANGEROUS` | Policy not found on the role — the role's permissions may differ from what Terraform expects |
+    | `ERROR` | Role name or policy name missing from state, or API call failed |
+
+    <Note>
+      `aws_iam_role_policy` is for inline policies only. Standalone managed policies (`aws_iam_policy`) and policy attachments (`aws_iam_role_policy_attachment`) are not currently supported — they will produce a `WARNING` asking for manual verification.
+    </Note>
+  </Accordion>
+</AccordionGroup>
+
+<Warning>
+  `DANGEROUS` results for IAM resources are high-priority. A missing IAM role or instance profile can silently break EC2 instances, ECS tasks, and Lambda functions that rely on those credentials.
+</Warning>
+
+---
+
+## Data sources and local resources
+
+Data sources and local-only resources have no persistent representation in AWS. `reconcile-tfstate` classifies all of the following as `INFO` automatically, without making any AWS API call.
+
+| Terraform type | Provider | What it does |
+|---|---|---|
+| `aws_caller_identity` | AWS | Returns the current account ID, user ID, and ARN |
+| `aws_iam_policy_document` | AWS | Renders an IAM policy JSON document from HCL |
+| `archive_file` | hashicorp/archive | Creates a ZIP or TAR archive on disk |
+| `local_file` | hashicorp/local | Writes content to a file on disk |
+| `random_password` | hashicorp/random | Generates a cryptographically random string |
+
+These resources are read-only at plan time or exist only in the Terraform execution environment. They do not create AWS infrastructure, so verifying them against AWS would always fail.
+
+### `aws_region` — special case
+
+`aws_region` is a data source that returns the name of the currently configured AWS region. Unlike the other data sources above, `reconcile-tfstate` does perform a check:
+
+- The tool reads the `name` attribute stored in your state file.
+- It compares that value against the `-region` flag you passed at runtime.
+- If they differ, the resource is classified as `REGION_MISMATCH` instead of `INFO`.
+
+```bash
+# If state contains aws_region.name = "us-west-2" but you run:
+reconcile-tfstate -state terraform.tfstate -region us-east-1
+# → aws_region resource will be classified as REGION_MISMATCH
+```
+
+This check helps you catch state files that were generated in a different region than the one you are currently reconciling against.
+
+---
+
+## Permissions reference
+
+The IAM principal running `reconcile-tfstate` needs the following permissions to verify IAM resources:
+
+```json
+{
+  "Effect": "Allow",
+  "Action": [
+    "iam:GetInstanceProfile",
+    "iam:GetRole",
+    "iam:GetRolePolicy"
+  ],
+  "Resource": "*"
+}
+```
+
+<Info>
+  These are read-only IAM actions. `reconcile-tfstate` never creates, modifies, or deletes IAM resources during verification.
+</Info>

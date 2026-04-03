@@ -1,0 +1,232 @@
+---
+title: "Networking resources"
+description: "How reconcile-tfstate verifies VPCs, security groups, subnets, Route 53, load balancers, ACM certificates, and CloudFront distributions."
+---
+
+This page covers all networking-related resource types that `reconcile-tfstate` verifies, including VPC primitives, Route 53, Application/Network Load Balancers, ACM, and CloudFront.
+
+<Tip>
+  ARN-bearing resources (load balancers, ACM certificates, CloudFront distributions) are subject to the region mismatch pre-check before any API call is made. See [Region mismatch pre-check](/resources/overview#region-mismatch-pre-check).
+</Tip>
+
+## VPC and subnets
+
+### `aws_vpc`
+
+The tool reads the VPC ID from state and calls `DescribeVpcs`.
+
+**Possible results:** `OK`, `DANGEROUS`, `ERROR`
+
+---
+
+### `aws_subnet`
+
+The tool reads the subnet ID and calls `DescribeSubnets`.
+
+**Possible results:** `OK`, `DANGEROUS`, `ERROR`
+
+---
+
+### `aws_internet_gateway`
+
+The tool reads the IGW ID and calls `DescribeInternetGateways`.
+
+**Possible results:** `OK`, `DANGEROUS`, `ERROR`
+
+---
+
+### `aws_nat_gateway`
+
+The tool reads the NAT gateway ID and calls `DescribeNatGateways`.
+
+**Possible results:** `OK`, `DANGEROUS`, `ERROR`
+
+---
+
+## Security groups
+
+### `aws_security_group`
+
+The tool looks up the security group by `id` first. If no ID is found, it falls back to the group `name`.
+
+**Possible results:**
+
+| Result | Meaning |
+|---|---|
+| `OK` | Security group exists |
+| `DANGEROUS` | Security group not found |
+| `POTENTIAL_IMPORT` | Group found by name but ID differs |
+
+---
+
+### `aws_security_group_rule`
+
+The tool reads `security_group_rule_id` and calls `DescribeSecurityGroupRules`.
+
+<Note>
+  `security_group_rule_id` is only available in newer versions of the AWS provider. Older state files may not have this attribute, which will cause a verification failure.
+</Note>
+
+**Possible results:** `OK`, `DANGEROUS`, `ERROR`
+
+---
+
+## Routes and route tables
+
+### `aws_route`
+
+The tool reads the route table ID and the destination CIDR block from state, then calls `DescribeRouteTables` and checks for the specific route entry.
+
+**Possible results:** `OK`, `DANGEROUS`, `ERROR`
+
+---
+
+### `aws_route_table`
+
+The tool reads the route table ID and calls `DescribeRouteTables`.
+
+**Possible results:** `OK`, `DANGEROUS`, `ERROR`
+
+---
+
+### `aws_route_table_association`
+
+The tool reads the association ID and calls `DescribeRouteTables` to verify the association exists.
+
+**Possible results:** `OK`, `DANGEROUS`, `ERROR`
+
+---
+
+## Route 53
+
+### `aws_route53_zone`
+
+The tool looks up the hosted zone by ID first, falling back to the zone name if no ID is present.
+
+**Possible results:**
+
+| Result | Meaning |
+|---|---|
+| `OK` | Hosted zone exists |
+| `DANGEROUS` | Zone not found |
+| `POTENTIAL_IMPORT` | Zone found by name but ID differs |
+
+---
+
+### `aws_route53_record`
+
+The tool reads three attributes from state — zone ID, record name, and record type — and calls `ListResourceRecordSets` to find the matching record.
+
+**Possible results:**
+
+| Result | Meaning |
+|---|---|
+| `OK` | Record exists in the zone |
+| `DANGEROUS` | Record not found |
+| `ERROR` | Zone ID missing or API call failed |
+
+---
+
+## Load balancers
+
+All `aws_lb_*` resources use the Elastic Load Balancing v2 API.
+
+### `aws_lb`
+
+The tool looks up the load balancer by ARN first, falling back to name. Applies to both Application Load Balancers and Network Load Balancers.
+
+**Possible results:** `OK`, `DANGEROUS`, `POTENTIAL_IMPORT`, `REGION_MISMATCH`
+
+---
+
+### `aws_lb_listener`
+
+The tool reads the listener ARN directly, or derives it from the load balancer ARN stored in `load_balancer_arn`. It calls `DescribeListeners`.
+
+**Possible results:** `OK`, `DANGEROUS`, `REGION_MISMATCH`
+
+---
+
+### `aws_lb_target_group`
+
+The tool looks up the target group by ARN first, falling back to name.
+
+**Possible results:** `OK`, `DANGEROUS`, `POTENTIAL_IMPORT`, `REGION_MISMATCH`
+
+---
+
+### `aws_lb_listener_rule`
+
+The tool reads the rule ARN directly, or falls back to the listener ARN from `rule_arn` / `listener_arn`. It calls `DescribeRules`.
+
+**Possible results:** `OK`, `DANGEROUS`, `REGION_MISMATCH`
+
+---
+
+### `aws_lb_listener_certificate`
+
+The tool requires both a listener ARN and a certificate ARN. It calls `DescribeListenerCertificates` to verify the certificate is attached to the listener.
+
+**Possible results:**
+
+| Result | Meaning |
+|---|---|
+| `OK` | Certificate is attached to the listener |
+| `DANGEROUS` | Certificate not found on the listener |
+| `ERROR` | One or both ARNs are missing from state |
+
+---
+
+## ACM certificates
+
+### `aws_acm_certificate`
+
+The tool reads the `certificate_arn` attribute and calls `DescribeCertificate`.
+
+**Possible results:** `OK`, `DANGEROUS`, `REGION_MISMATCH`
+
+---
+
+### `aws_acm_certificate_validation`
+
+The tool reads the `certificate_arn` from state (the validation resource shares the certificate ARN with the certificate itself) and verifies the certificate status via `DescribeCertificate`.
+
+**Possible results:** `OK`, `DANGEROUS`, `REGION_MISMATCH`
+
+<Note>
+  `aws_acm_certificate_validation` returns `OK` only when the underlying certificate has reached `ISSUED` status. A certificate that exists but is still pending validation will return `DANGEROUS` — this is expected behavior for certificates that have not yet completed DNS or email validation.
+</Note>
+
+---
+
+## CloudFront
+
+### `aws_cloudfront_distribution`
+
+The tool reads the distribution ID and calls `GetDistribution`.
+
+**Possible results:** `OK`, `DANGEROUS`, `REGION_MISMATCH`
+
+<Info>
+  CloudFront is a global service, but ARNs still embed a region (`us-east-1` by convention). If you pass `-region` as any other region, CloudFront distribution resources may show `REGION_MISMATCH`. Use `-region us-east-1` when checking stacks that include CloudFront.
+</Info>
+
+---
+
+### `aws_cloudfront_origin_access_identity`
+
+The tool reads the OAI ID and calls `GetCloudFrontOriginAccessIdentity`.
+
+**Possible results:** `OK`, `DANGEROUS`, `ERROR`
+
+---
+
+## Result category reference
+
+| Category | Description |
+|---|---|
+| `OK` | Resource exists in AWS and matches the state |
+| `DANGEROUS` | Resource is in state but not found in AWS |
+| `POTENTIAL_IMPORT` | Resource found in AWS but IDs do not match |
+| `REGION_MISMATCH` | ARN region differs from the `-region` flag |
+| `ERROR` | AWS API call failed or required attribute missing |

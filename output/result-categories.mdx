@@ -1,0 +1,201 @@
+---
+title: 'Result categories'
+description: 'Understand the 7 result categories that reconcile-tfstate produces and what action each one requires.'
+---
+
+Every resource in your Terraform state file is assigned to exactly one result category after reconciliation. The category tells you the relationship between the state file and the live AWS environment, and whether you need to take action.
+
+## Category summary
+
+| Category | Meaning | Generated command | Action required |
+|---|---|---|---|
+| `INFO` | Data source or local resource — no AWS verification | None | None |
+| `OK` | Resource exists in both state and AWS with matching IDs | None | None |
+| `WARNING` | Resource type not supported; manual check required | None | Verify manually |
+| `ERROR` | Verification failed due to an API error or missing attribute | None | Investigate |
+| `POTENTIAL_IMPORT` | Resource found in AWS but with a different ID than state | `terraform import` | Run import command |
+| `DANGEROUS` | Resource is in state but not found in AWS | `terraform state rm` | Review before removing |
+| `REGION_MISMATCH` | ARN in state points to a different AWS region | `terraform state rm` | Verify region, then remove |
+
+Within each category, results are sorted alphabetically by Terraform address.
+
+---
+
+## INFO
+
+**INFO** results are data sources and local-only resources. The tool skips AWS verification for these because they do not correspond to real AWS infrastructure.
+
+Resources classified as INFO include:
+
+- `aws_caller_identity`
+- `aws_iam_policy_document`
+- `archive_file`
+- `local_file`
+- `random_password`
+
+**Message format:**
+
+```
+INFO: Data/Local resource '<address>'. No external verification needed.
+```
+
+**Action:** None required.
+
+---
+
+## OK
+
+**OK** results confirm that a resource exists in both the state file and in AWS, with matching IDs.
+
+**Message format:**
+
+```
+OK: <address> (ID: <id>) exists in state and AWS.
+```
+
+**Action:** None required. These resources are healthy.
+
+---
+
+## WARNING
+
+**WARNING** results appear when the tool does not have a checker implemented for a given resource type. The resource may be perfectly healthy — the tool simply cannot verify it automatically.
+
+`aws_security_group_rule` resources also produce a WARNING if the `security_group_rule_id` attribute is missing from the state.
+
+**Message format:**
+
+```
+WARNING: Resource type '<type>' not supported by this checker. Manual verification needed.
+```
+
+**Action:** Manually verify that the resource exists in AWS using the console or AWS CLI.
+
+---
+
+## ERROR
+
+**ERROR** results indicate that verification failed. This can happen due to an AWS API error, a missing required attribute in the state, or an empty attribute value that the tool cannot use to look up the resource.
+
+**Message format:**
+
+```
+ERROR: Failed to verify <address>: <error>
+```
+
+**Action:** Read the error message, then investigate the specific resource. Re-run after fixing the underlying problem (for example, insufficient IAM permissions or a corrupted state entry).
+
+---
+
+## POTENTIAL_IMPORT
+
+<Note>
+  Before running `terraform apply`, run the generated `terraform import` command for each POTENTIAL_IMPORT result. Otherwise Terraform may try to recreate a resource that already exists in AWS.
+</Note>
+
+**POTENTIAL_IMPORT** results mean a matching resource was found in AWS, but its ID differs from what is recorded in the state file. This typically happens when a resource was re-created outside of Terraform, or when the state was manually edited.
+
+**Message format:**
+
+```
+POTENTIAL_IMPORT: <address> exists in AWS with ID '<liveID>'. State ID: '<stateID>'.
+```
+
+**Generated command:**
+
+```bash
+terraform import <address> <liveID>
+```
+
+**Action:** Run the generated `terraform import` command to update the state with the correct live ID.
+
+---
+
+## DANGEROUS
+
+<Warning>
+  Do not blindly run `terraform state rm` for every DANGEROUS result. If the resource still exists in AWS under a different name or ID, removing it from state without importing first may cause Terraform to destroy and re-create it on the next `apply`.
+</Warning>
+
+**DANGEROUS** results mean a resource is recorded in the state file but the tool could not find it in AWS. The resource may have been deleted manually outside of Terraform.
+
+**Message format:**
+
+```
+DANGEROUS: <address> (ID: <stateID>) is in state but NOT FOUND in AWS.
+```
+
+**Generated command:**
+
+```bash
+terraform state rm <address>
+```
+
+**Action:** Confirm the resource is truly gone from AWS, then run the generated `terraform state rm` command to remove the stale entry from state.
+
+---
+
+## REGION_MISMATCH
+
+**REGION_MISMATCH** results mean the ARN stored in the state file references a different AWS region than the one you specified with the `-region` flag. The resource may have been moved to another region, or the state file may be stale.
+
+**Message format:**
+
+```
+REGION_MISMATCH: <address> (state file claims in '<stateRegion>') not found in '<currentRegion>'. Suggest terraform state rm <address> if resource moved.
+```
+
+**Generated command:**
+
+```bash
+terraform state rm <address>
+```
+
+**Action:** Verify which region the resource actually lives in. If it has moved, remove it from state and re-import under the correct region configuration.
+
+---
+
+## Sample report output
+
+The following is a complete example of the text report that `reconcile-tfstate` prints to stdout:
+
+```text
+--- Terraform State Reconciliation Report ---
+State File: /tmp/tfstate-download-309601416.tfstate (State Version: 4, Terraform Version: 1.3.7)
+AWS Region: us-west-2
+Concurrency: 10
+-------------------------------------------
+
+--- INFO Results (9) ---
+INFO: Data/Local resource 'module.ecs_cluster.aws_caller_identity.current'. No external verification needed.
+
+--- OK Results (54) ---
+OK: aws_cloudwatch_log_group.svc (ID: terraform-acme-terraform) exists in state and AWS.
+
+--- WARNING Results (173) ---
+WARNING: Resource type 'aws_instance' not supported by this checker. Manual verification needed.
+
+--- POTENTIAL IMPORT Results (2) ---
+POTENTIAL_IMPORT: module.acme-registry.aws_route53_zone.domain exists in AWS with ID '/hostedzone/Z2338249CVK734QUI1X3'. State ID: 'Z4824184CVK713QUIOX2'.
+
+--- RUN THESE COMMANDS (2) ---
+   terraform import module.acme-registry.aws_route53_zone.domain /hostedzone/Z4824184CVK713QUIOX2
+
+--- S3 STATE FILE UPLOAD INSTRUCTION ---
+After you have executed the `terraform import` and `terraform state rm` commands above, your local state 
+file '/tmp/tfstate-download-309601416.tfstate' will be modified. 
+To upload the updated state file back to S3 (preserving history with versioning), run:
+
+   aws s3 cp /tmp/tfstate-download-309601416.tfstate \
+          s3://acme-terraform-tfstate/state/terraform.tfstate \
+          --metadata-directive REPLACE \
+          --acl bucket-owner-full-control
+```
+
+### The "RUN THESE COMMANDS" section
+
+At the bottom of the report, `reconcile-tfstate` aggregates all remediation commands from `POTENTIAL_IMPORT`, `DANGEROUS`, and `REGION_MISMATCH` results into a single **RUN THESE COMMANDS** block. Copy and run these commands in order to bring your state back into sync with AWS.
+
+If you used `--should-execute`, the tool already ran these commands for you and the block will still appear in the report for audit purposes.
+
+After running any `terraform import` or `terraform state rm` commands, your local state file will be modified. If you are using S3-backed state, the report includes an `aws s3 cp` instruction to upload the updated state file back to S3.

@@ -1,0 +1,154 @@
+---
+title: "Compute resources"
+description: "How reconcile-tfstate verifies EC2 instances, Auto Scaling groups, AMIs, Elastic IPs, and CloudWatch resources."
+---
+
+This page covers every compute-related resource type that `reconcile-tfstate` verifies. For each type, the tool reads a specific attribute from Terraform state to identify the resource, then queries the corresponding AWS API.
+
+<Tip>
+  Before any API call, the tool checks whether the resource's ARN (if present) belongs to the `-region` you specified. If not, the resource is immediately classified as `REGION_MISMATCH`. See [Region mismatch pre-check](/resources/overview#region-mismatch-pre-check).
+</Tip>
+
+## EC2 instances
+
+### `aws_instance`
+
+The tool reads `attributes["id"]` to get the EC2 instance ID (e.g., `i-0abc123def456`), then calls `DescribeInstances`.
+
+**Possible results:**
+
+| Result | Meaning |
+|---|---|
+| `OK` | Instance exists in AWS and is not terminated or shutting-down |
+| `DANGEROUS` | Instance ID is in state but not found in AWS, or is terminated/shutting-down |
+| `POTENTIAL_IMPORT` | An instance was found but the IDs do not match |
+
+---
+
+### `aws_key_pair`
+
+The tool reads `attributes["key_name"]` and calls `DescribeKeyPairs` filtering by key name.
+
+**Possible results:**
+
+| Result | Meaning |
+|---|---|
+| `OK` | Key pair exists |
+| `DANGEROUS` | Key pair not found in AWS |
+
+---
+
+### `aws_launch_template`
+
+The tool looks up the launch template by `id` first, falling back to `name` if no ID is present.
+
+**Possible results:**
+
+| Result | Meaning |
+|---|---|
+| `OK` | Launch template exists |
+| `DANGEROUS` | Launch template not found |
+| `POTENTIAL_IMPORT` | A launch template was found by name but the ID differs |
+
+---
+
+### `aws_ami`
+
+The tool reads `attributes["id"]` (the AMI image ID, e.g., `ami-0abc123`) and calls `DescribeImages`.
+
+**Possible results:**
+
+| Result | Meaning |
+|---|---|
+| `OK` | AMI exists and is accessible |
+| `DANGEROUS` | AMI not found — it may have been deregistered |
+
+---
+
+### `aws_eip`
+
+The tool reads `attributes["allocation_id"]` and calls `DescribeAddresses`.
+
+<Note>
+  Classic EC2 Elastic IPs without an allocation ID may not be verifiable. Ensure your state file includes the `allocation_id` attribute.
+</Note>
+
+**Possible results:**
+
+| Result | Meaning |
+|---|---|
+| `OK` | Elastic IP allocation exists |
+| `DANGEROUS` | Allocation ID not found — the EIP may have been released |
+
+---
+
+## Auto Scaling
+
+### `aws_autoscaling_group`
+
+The tool reads `attributes["name"]` and calls `DescribeAutoScalingGroups`.
+
+**Possible results:**
+
+| Result | Meaning |
+|---|---|
+| `OK` | Auto Scaling group exists |
+| `DANGEROUS` | Group not found |
+
+---
+
+### `aws_autoscaling_policy`
+
+The tool looks up the policy by name and Auto Scaling group name. If only an ARN is present in the state (without a policy name and ASG name), the tool returns an `ERROR` — the AWS `DescribePolicies` API does not support filtering directly by ARN.
+
+**Possible results:**
+
+| Result | Meaning |
+|---|---|
+| `OK` | Scaling policy exists |
+| `DANGEROUS` | Policy not found |
+| `REGION_MISMATCH` | ARN points to a different region |
+
+---
+
+## CloudWatch
+
+### `aws_cloudwatch_log_group`
+
+The tool reads the log group `name` attribute and calls `DescribeLogGroups`.
+
+**Possible results:**
+
+| Result | Meaning |
+|---|---|
+| `OK` | Log group exists |
+| `DANGEROUS` | Log group not found — it may have been deleted |
+
+---
+
+### `aws_cloudwatch_metric_alarm`
+
+The tool reads `alarm_name` and calls `DescribeAlarms`.
+
+**Possible results:**
+
+| Result | Meaning |
+|---|---|
+| `OK` | Alarm exists |
+| `DANGEROUS` | Alarm not found |
+
+---
+
+## Result category reference
+
+| Category | Description |
+|---|---|
+| `OK` | Resource exists in AWS and matches the state |
+| `DANGEROUS` | Resource is in state but not found in AWS |
+| `POTENTIAL_IMPORT` | Resource found in AWS but IDs do not match — consider `terraform import` |
+| `REGION_MISMATCH` | ARN region differs from the `-region` flag |
+| `ERROR` | AWS API call failed unexpectedly |
+
+<Warning>
+  `DANGEROUS` results require immediate attention. A resource that exists in state but not in AWS will cause `terraform plan` to show unexpected diffs, and `terraform apply` may fail or recreate resources unintentionally.
+</Warning>

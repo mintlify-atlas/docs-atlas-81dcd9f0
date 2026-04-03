@@ -1,0 +1,85 @@
+{
+  "projectType": "cli-tool",
+  "projectName": "Reconcile TFState",
+  "projectDescription": "A Go CLI tool that reconciles Terraform state files with live AWS resources, identifies discrepancies, and generates actionable remediation commands.",
+  "theme": "aspen",
+  "primaryColor": "#FF6B35",
+  "lightColor": "#FF8C5A",
+  "darkColor": "#CC4F1A",
+  "navigation": {
+    "tabs": [
+      {
+        "tab": "Documentation",
+        "groups": [
+          {
+            "group": "Get Started",
+            "pages": [
+              "introduction",
+              "quickstart",
+              "installation"
+            ]
+          },
+          {
+            "group": "Configuration",
+            "pages": [
+              "configuration/flags",
+              "configuration/aws-credentials",
+              "configuration/s3-state"
+            ]
+          },
+          {
+            "group": "Supported Resources",
+            "pages": [
+              "resources/overview",
+              "resources/compute",
+              "resources/networking",
+              "resources/storage",
+              "resources/iam-security",
+              "resources/containers-serverless"
+            ]
+          },
+          {
+            "group": "Output & Reports",
+            "pages": [
+              "output/result-categories",
+              "output/json-mode",
+              "output/backups-reports"
+            ]
+          },
+          {
+            "group": "Guides",
+            "pages": [
+              "guides/auto-execution",
+              "guides/s3-workflow",
+              "guides/extending-resources",
+              "guides/troubleshooting"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "keyFeatures": [
+    "Reconcile local or S3-hosted Terraform state files against live AWS resources",
+    "Concurrent AWS resource verification with configurable concurrency",
+    "Categorized results: INFO, OK, WARNING, ERROR, POTENTIAL_IMPORT, DANGEROUS, REGION_MISMATCH",
+    "Automatic region mismatch detection via ARN parsing",
+    "Auto-execution mode to run suggested terraform import and state rm commands",
+    "JSON output mode for machine-readable results and CI/CD integration",
+    "Automatic local and S3 backup of state files before and after reconciliation",
+    "Support for 14+ AWS service types including EC2, ECS, Lambda, S3, Route53, IAM, and more",
+    "SHA256 checksums for state file integrity verification",
+    "Cross-platform builds: macOS (Intel/Apple Silicon), Linux (amd64/arm64), Windows"
+  ],
+  "publicApiSurface": [
+    "reconcile-tfstate -state <path>",
+    "reconcile-tfstate -s3-state s3://<bucket>/<key>",
+    "reconcile-tfstate -region <aws-region>",
+    "reconcile-tfstate -concurrency <n>",
+    "reconcile-tfstate -should-execute",
+    "reconcile-tfstate -json",
+    "reconcile-tfstate -backups-dir <path>",
+    "reconcile-tfstate -tf-dir <path>",
+    "reconcile-tfstate -v"
+  ]
+}
